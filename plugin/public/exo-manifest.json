@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "com.mode777.exomaterial",
+  "name": "Exo Material",
+  "version": "0.1.0",
+  "description": "Node-based material editor for Exo.",
+  "publisher": {
+    "name": "mode777"
+  },
+  "engines": {
+    "exo": ">=0.1.0"
+  },
+  "runtime": {
+    "entry": "plugin.html"
+  },
+  "permissions": ["workspace:read", "workspace:write", "events:subscribe"],
+  "contributes": {
+    "fileEditors": [
+      {
+        "glob": "**/*.material.json",
+        "entry": "editor.html",
+        "label": "Material",
+        "priority": 10,
+        "rendering": "frame"
+      }
+    ]
+  }
+}
