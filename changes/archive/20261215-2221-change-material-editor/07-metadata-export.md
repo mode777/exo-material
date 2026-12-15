@@ -1,5 +1,5 @@
 # Change: metadata-export
-Status: doing
+Status: synced
 Created: 2026-12-15
 Parent: change-material-editor
 
@@ -38,7 +38,7 @@ No requirement text changes. Delivers `MAT-EXPORT-METADATA` and completes the en
 - [x] AC2 End-to-end export: `exportMaterialProject` writes all configured map files then `metadata.json` in sibling folder with matching file references, hashes and settings; returns metadata path; blocks invalid graphs; metadata write failure surfaced — validate: `plugin/src/export/exportMaterial.test.ts`.
 - [x] AC3 UI: ExportPanel success message reports maps + `metadata.json`; errors still displayed; session not dirtied — validate: `ExportPanel.test.tsx`, `MaterialEditorApp.test.tsx`.
 - [x] AC4 Full checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass.
-- [ ] AC5 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl`.
+- [x] AC5 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl`.
 
 ## 7. Questions & Decisions
 - [x] Q1: Metadata map keys → reuse canonical PBR map keys (`baseColor`, `normal`, `roughness`, `metalness`, `ao`, `height`) in `selection.maps` and `files`; why: consistent with project map outputs and exported filenames while matching reference nested shape.
@@ -52,4 +52,6 @@ No requirement text changes. Delivers `MAT-EXPORT-METADATA` and completes the en
 - [x] T2 Integrate metadata writing into export orchestrator and update tests — files: `plugin/src/export/exportMaterial.ts`, `plugin/src/export/exportMaterial.test.ts` — verify: `npm test --workspace plugin -- src/export/exportMaterial.test.ts`.
 - [x] T3 Update ExportPanel message and tests; add end-to-end workflow coverage — files: `plugin/src/components/ExportPanel.tsx`, `plugin/src/components/ExportPanel.test.tsx`, `plugin/src/components/MaterialEditorApp.test.tsx` — verify: `npm test`.
 - [x] T4 Run full checks/build and deploy smoke — files: none — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push + workflow + `curl`.
-- [ ] T5 Sync final stage, archive roadmap folder, retrospective — files: specs/changes archive — verify: stage/index status synced + archive path exists.
+- [x] T5 Sync final stage, archive roadmap folder, retrospective — files: specs/changes archive — verify: stage/index status synced + archive path exists.
+
+Progress note (2026-12-15): implementation and automated verification complete (`npm test` 23 files / 128 tests, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`). Pushed commit `309f942`; Pages run 49661949138 succeeded and deployed manifest/pages/assets return 200. Final sync archived the roadmap folder; retro found no qualifying memory lesson.

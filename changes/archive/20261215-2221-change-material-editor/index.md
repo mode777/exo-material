@@ -1,5 +1,5 @@
 # Multi-stage change: material-editor
-Status: doing
+Status: synced
 Created: 2026-12-15
 
 ## 1. Proposal
@@ -23,6 +23,6 @@ The repo has a confirmed nanospec baseline and reference material metadata (`ref
 - [x] 04-image-and-material-inputs: Image input and Material Input nodes load workspace material folders (`metadata.json` + map images), expose the map stack and individual maps/channels, and feed graph/preview — depends on: 03 — synced
 - [x] 05-pbr-sphere-preview: Render a real-time lit PBR sphere in the right-side panel from generated PBR maps — depends on: 04 — synced
 - [x] 06-map-export: Export configured PBR maps as PNG/JPG at 1k/2k/4k into the sibling export folder via `workspace:files` without dirtying or opening project tabs — depends on: 05 — synced
-- [ ] 07-metadata-export: Write Poly Haven-compatible `metadata.json` alongside exported maps and verify the end-to-end material workflow — depends on: 06
+- [x] 07-metadata-export: Write Poly Haven-compatible `metadata.json` alongside exported maps and verify the end-to-end material workflow — depends on: 06 — synced
 
 Each numbered stage is a change document using `change.md`. Detail only the next stage whose dependencies are synced.

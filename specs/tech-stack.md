@@ -25,7 +25,7 @@
 - Preview evaluation plans and WGSL live in `plugin/src/webgpu/`; preview targets are fixed 256×256 `rgba8unorm` textures with one fragment pass per reachable output port and a final canvas blit; no WebGL fallback.
 - Workspace image/material reads go through `MaterialEditorSession.readTextFile`/`readBinaryFile` (SDK `readFile` encoding `utf8`/`binary`, existing `workspace:read` permission); Material Input resolves Poly Haven-style `metadata.json` `selection.maps` with ARM R=AO, G=Roughness, B=Metalness.
 - PBR sphere preview uses `pbrPlan.ts` (merged/deduped map plans) and `pbrShader.ts` (directionally lit sphere with solid map fallbacks); each preview panel owns its renderer instance.
-- Map export lives in `plugin/src/export/` (`exportPaths.ts`, `imageEncode.ts`, `exportMaterial.ts`) plus headless `WebGpuExportRenderer` in `plugin/src/webgpu/mapExporter.ts`; export writes `<base>_<suffix>_<resolution>.<format>` into the sibling `<base>` folder and never dirties the project session.
+- Map export lives in `plugin/src/export/` (`exportPaths.ts`, `imageEncode.ts`, `metadata.ts`, `exportMaterial.ts`) plus headless `WebGpuExportRenderer` in `plugin/src/webgpu/mapExporter.ts`; export writes `<base>_<suffix>_<resolution>.<format>` plus `metadata.json` into the sibling `<base>` folder and never dirties the project session.
 - Exported `metadata.json` stays compatible with `ref/metadata.json`.
 
 ## Boundaries
