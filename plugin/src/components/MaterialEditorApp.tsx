@@ -1,5 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { validateProject } from '../graph/validate'
+import {
+  parseProjectText,
+  removeConnection,
+  serializeProject,
+  updateExportSettings,
+} from '../graph/project'
+import type { MaterialProject } from '../graph/types'
 import type { MaterialEditorSession, SessionState } from '../session'
+import { ExportSettingsPanel } from './ExportSettingsPanel'
+import { GraphEditor } from './GraphEditor'
+import { ValidationPanel } from './ValidationPanel'
 import { WebGpuProbe } from './WebGpuProbe'
 
 interface MaterialEditorAppProps {
@@ -32,7 +43,44 @@ export function MaterialEditorApp({ session, bootError }: MaterialEditorAppProps
 
 function MaterialEditor({ session }: { session: MaterialEditorSession }) {
   const state = useSessionState(session)
-  const disabled = state.status === 'disposed' || state.status === 'error'
+  const [project, setProject] = useState<MaterialProject | null>(null)
+  const [parseError, setParseError] = useState<string | null>(null)
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const lastSerialized = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (state.status === 'disposed') return
+    if (lastSerialized.current === state.content) return
+    const parsed = parseProjectText(state.content)
+    if (parsed.ok) {
+      setProject(parsed.project)
+      setParseError(null)
+    } else {
+      setProject(null)
+      setParseError(parsed.error)
+    }
+    lastSerialized.current = state.content
+  }, [state.content, state.status])
+
+  useEffect(() => {
+    if (selectedNodeId && project && !project.nodes.some((node) => node.id === selectedNodeId)) {
+      setSelectedNodeId(null)
+    }
+  }, [project, selectedNodeId])
+
+  const validationIssues = useMemo(
+    () => (project ? validateProject(project) : []),
+    [project],
+  )
+
+  const updateProject = (next: MaterialProject) => {
+    const text = serializeProject(next)
+    lastSerialized.current = text
+    setProject(next)
+    session.setContent(text)
+  }
+
+  const disabled = state.status === 'disposed'
 
   return (
     <main className="app">
@@ -60,22 +108,56 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
         </p>
       ) : null}
 
-      <section className="project-panel">
-        <h2>Material project JSON</h2>
-        <p className="hint">
-          Temporary shell placeholder — the node editor replaces this panel in stage 02.
+      {state.status === 'error' ? null : parseError ? (
+        <p role="alert" className="error">
+          {parseError}
         </p>
-        <textarea
-          aria-label="Material project JSON"
-          className="project-json"
-          value={state.content}
-          onChange={(event) => session.setContent(event.target.value)}
-          spellCheck={false}
-          disabled={disabled}
-        />
-      </section>
+      ) : project && state.status !== 'loading' ? (
+        <div className="editor-layout">
+          <GraphEditor
+            project={project}
+            onChange={updateProject}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={setSelectedNodeId}
+          />
+          <aside className="editor-sidebar">
+            <ValidationPanel issues={validationIssues} />
+            <section className="connections-panel" aria-label="Connections">
+              <h2>Connections</h2>
+              {project.connections.length === 0 ? (
+                <p className="hint">No connections yet.</p>
+              ) : (
+                <ul className="connections-list">
+                  {project.connections.map((connection) => (
+                    <li key={connection.id}>
+                      <code>
+                        {connection.from.nodeId}.{connection.from.portId} → {connection.to.nodeId}.
+                        {connection.to.portId}
+                      </code>
+                      <button
+                        type="button"
+                        aria-label={`Remove connection ${connection.id}`}
+                        onClick={() => updateProject(removeConnection(project, connection.id))}
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+            <ExportSettingsPanel
+              settings={project.exportSettings}
+              onChange={(patch) => updateProject(updateExportSettings(project, patch))}
+            />
+            <WebGpuProbe />
+          </aside>
+        </div>
+      ) : parseError === null && state.status === 'ready' ? (
+        <p className="hint">Loading material project…</p>
+      ) : null}
 
-      <WebGpuProbe />
+      {disabled ? <p className="hint">Editor closed.</p> : null}
     </main>
   )
 }
