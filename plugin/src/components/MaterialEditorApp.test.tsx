@@ -24,6 +24,7 @@ vi.mock('../webgpu/previewRenderer', () => ({
   WebGpuPreviewRenderer: {
     create: vi.fn(async () => ({
       renderProject: vi.fn(async () => ({ ok: true })),
+      renderSphere: vi.fn(async () => ({ ok: true })),
       dispose: vi.fn(),
     })),
   },

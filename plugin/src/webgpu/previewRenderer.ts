@@ -1,5 +1,7 @@
 import type { MaterialProject } from '../graph/types'
 import { buildPreviewPlan, PREVIEW_SIZE, type PreviewPlan, type PreviewStep } from './graphPlan'
+import { buildSpherePlan, type SpherePlan } from './pbrPlan'
+import { generateSphereShader } from './pbrShader'
 import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
 import {
   imageMimeType,
@@ -64,6 +66,10 @@ export class WebGpuPreviewRenderer {
   private readonly sampler: GPUSampler
   private readonly fallbackTexture: GPUTexture
   private readonly fallbackView: GPUTextureView
+  private readonly blackView: GPUTextureView
+  private readonly grayView: GPUTextureView
+  private readonly flatNormalView: GPUTextureView
+  private readonly solidTextures: GPUTexture[] = []
   private readonly pipelines = new Map<string, Promise<GPURenderPipeline>>()
   private readonly sourcePipelines = new Map<string, Promise<GPURenderPipeline>>()
   private textures = new Map<string, TextureResource>()
@@ -76,6 +82,7 @@ export class WebGpuPreviewRenderer {
     private readonly device: GPUDevice,
     private readonly context: GPUCanvasContext,
     private readonly blitPipeline: GPURenderPipeline,
+    private readonly spherePipeline: GPURenderPipeline,
   ) {
     this.sampler = device.createSampler({
       magFilter: 'linear',
@@ -95,6 +102,9 @@ export class WebGpuPreviewRenderer {
       { width: 1, height: 1, depthOrArrayLayers: 1 },
     )
     this.fallbackView = this.fallbackTexture.createView()
+    this.blackView = this.createSolidTexture([0, 0, 0, 255]).createView()
+    this.grayView = this.createSolidTexture([128, 128, 128, 255]).createView()
+    this.flatNormalView = this.createSolidTexture([128, 128, 255, 255]).createView()
   }
 
   static async create(
@@ -155,22 +165,35 @@ export class WebGpuPreviewRenderer {
     }
 
     try {
-      const module = device.createShaderModule({ code: BLIT_SHADER })
-      const blitPipeline = await device.createRenderPipelineAsync({
-        layout: 'auto',
-        vertex: { module, entryPoint: 'vs' },
-        fragment: {
-          module,
-          entryPoint: 'fs',
-          targets: [{ format }],
-        },
-        primitive: { topology: 'triangle-list' },
-      })
-      return new WebGpuPreviewRenderer(device, context, blitPipeline)
+      const blitModule = device.createShaderModule({ code: BLIT_SHADER })
+      const sphereModule = device.createShaderModule({ code: generateSphereShader() })
+      const [blitPipeline, spherePipeline] = await Promise.all([
+        device.createRenderPipelineAsync({
+          layout: 'auto',
+          vertex: { module: blitModule, entryPoint: 'vs' },
+          fragment: {
+            module: blitModule,
+            entryPoint: 'fs',
+            targets: [{ format }],
+          },
+          primitive: { topology: 'triangle-list' },
+        }),
+        device.createRenderPipelineAsync({
+          layout: 'auto',
+          vertex: { module: sphereModule, entryPoint: 'vs' },
+          fragment: {
+            module: sphereModule,
+            entryPoint: 'fs',
+            targets: [{ format }],
+          },
+          primitive: { topology: 'triangle-list' },
+        }),
+      ])
+      return new WebGpuPreviewRenderer(device, context, blitPipeline, spherePipeline)
     } catch (error) {
       context.unconfigure?.()
       device.destroy?.()
-      throw new Error(`WebGPU blit pipeline creation failed: ${messageOf(error)}.`, {
+      throw new Error(`WebGPU preview pipeline creation failed: ${messageOf(error)}.`, {
         cause: error,
       })
     }
@@ -186,6 +209,15 @@ export class WebGpuPreviewRenderer {
     return run
   }
 
+  renderSphere(
+    project: MaterialProject,
+    workspace: PreviewWorkspaceReader | null = null,
+  ): Promise<PreviewRenderResult> {
+    const run = this.queue.then(() => this.doRenderSphere(project, workspace))
+    this.queue = run.catch(() => undefined)
+    return run
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
@@ -194,6 +226,13 @@ export class WebGpuPreviewRenderer {
       this.fallbackTexture.destroy()
     } catch {
       // Ignore cleanup errors after device loss.
+    }
+    for (const texture of this.solidTextures) {
+      try {
+        texture.destroy()
+      } catch {
+        // Ignore cleanup errors after device loss.
+      }
     }
     try {
       this.context.unconfigure?.()
@@ -225,62 +264,63 @@ export class WebGpuPreviewRenderer {
     }
   }
 
+  private async doRenderSphere(
+    project: MaterialProject,
+    workspace: PreviewWorkspaceReader | null,
+  ): Promise<PreviewRenderResult> {
+    if (this.disposed) return { ok: false, error: 'Preview renderer was disposed.' }
+    const planResult = buildSpherePlan(project, PREVIEW_SIZE)
+    if (!planResult.ok) return { ok: false, error: planResult.error }
+    try {
+      await this.renderSpherePlan(planResult.plan, workspace)
+      return { ok: true }
+    } catch (error) {
+      return { ok: false, error: `PBR sphere render failed: ${messageOf(error)}` }
+    }
+  }
+
+  private async renderSpherePlan(
+    plan: SpherePlan,
+    workspace: PreviewWorkspaceReader | null,
+  ): Promise<void> {
+    this.destroyTransient()
+    const encoder = this.device.createCommandEncoder()
+    for (const step of plan.steps) {
+      await this.renderStep(encoder, step, workspace)
+    }
+    const bindGroup = this.device.createBindGroup({
+      layout: this.spherePipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: this.sampler },
+        { binding: 1, resource: this.mapView(plan.maps.baseColor, this.fallbackView) },
+        { binding: 2, resource: this.mapView(plan.maps.normal, this.flatNormalView) },
+        { binding: 3, resource: this.mapView(plan.maps.roughness, this.grayView) },
+        { binding: 4, resource: this.mapView(plan.maps.metalness, this.blackView) },
+        { binding: 5, resource: this.mapView(plan.maps.ao, this.fallbackView) },
+      ],
+    })
+    this.encodeFullscreenPass(
+      encoder,
+      this.context.getCurrentTexture().createView(),
+      this.spherePipeline,
+      bindGroup,
+    )
+    this.device.queue.submit([encoder.finish()])
+  }
+
+  private mapView(textureKey: string | undefined, fallback: GPUTextureView): GPUTextureView {
+    if (!textureKey) return fallback
+    return this.textures.get(textureKey)?.view ?? fallback
+  }
+
   private async renderPlan(
     plan: PreviewPlan,
     workspace: PreviewWorkspaceReader | null,
   ): Promise<void> {
     this.destroyTransient()
-    const size = plan.resolution
     const encoder = this.device.createCommandEncoder()
-
     for (const step of plan.steps) {
-      if (step.nodeType === 'image' || step.nodeType === 'material') {
-        const source = await this.resolveStepSource(step, workspace)
-        const sourceTexture = await this.loadSourceTexture(source.path, workspace)
-        const target = this.createOutputTexture(size, step)
-        const pipeline = await this.getSourcePipeline(source.channel)
-        const bindGroup = this.device.createBindGroup({
-          layout: pipeline.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: this.sampler },
-            { binding: 1, resource: sourceTexture.view },
-          ],
-        })
-        this.encodeFullscreenPass(encoder, target.view, pipeline, bindGroup)
-        continue
-      }
-
-      const shader = generateNodeShader(step)
-      const pipeline = await this.getPipeline(step, shader)
-      const target = this.createOutputTexture(size, step)
-
-      const uniformBuffer = this.device.createBuffer({
-        size: shader.uniforms.byteLength,
-        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-      })
-      this.transientBuffers.push(uniformBuffer)
-      this.device.queue.writeBuffer(
-        uniformBuffer,
-        0,
-        shader.uniforms as Float32Array<ArrayBuffer>,
-      )
-
-      const entries: GPUBindGroupEntry[] = [{ binding: 0, resource: { buffer: uniformBuffer } }]
-      if (shader.inputs.length > 0) {
-        entries.push({ binding: 1, resource: this.sampler })
-        shader.inputs.forEach((input, index) => {
-          const source = input.textureKey ? this.textures.get(input.textureKey) : undefined
-          entries.push({
-            binding: index + 2,
-            resource: source ? source.view : this.fallbackView,
-          })
-        })
-      }
-      const bindGroup = this.device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries,
-      })
-      this.encodeFullscreenPass(encoder, target.view, pipeline, bindGroup)
+      await this.renderStep(encoder, step, workspace)
     }
 
     const output = this.textures.get(plan.outputTextureKey)
@@ -299,6 +339,60 @@ export class WebGpuPreviewRenderer {
       blitBindGroup,
     )
     this.device.queue.submit([encoder.finish()])
+  }
+
+  private async renderStep(
+    encoder: GPUCommandEncoder,
+    step: PreviewStep,
+    workspace: PreviewWorkspaceReader | null,
+  ): Promise<void> {
+    if (step.nodeType === 'image' || step.nodeType === 'material') {
+      const source = await this.resolveStepSource(step, workspace)
+      const sourceTexture = await this.loadSourceTexture(source.path, workspace)
+      const target = this.createOutputTexture(step.resolution, step)
+      const pipeline = await this.getSourcePipeline(source.channel)
+      const bindGroup = this.device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: this.sampler },
+          { binding: 1, resource: sourceTexture.view },
+        ],
+      })
+      this.encodeFullscreenPass(encoder, target.view, pipeline, bindGroup)
+      return
+    }
+
+    const shader = generateNodeShader(step)
+    const pipeline = await this.getPipeline(step, shader)
+    const target = this.createOutputTexture(step.resolution, step)
+
+    const uniformBuffer = this.device.createBuffer({
+      size: shader.uniforms.byteLength,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    })
+    this.transientBuffers.push(uniformBuffer)
+    this.device.queue.writeBuffer(
+      uniformBuffer,
+      0,
+      shader.uniforms as Float32Array<ArrayBuffer>,
+    )
+
+    const entries: GPUBindGroupEntry[] = [{ binding: 0, resource: { buffer: uniformBuffer } }]
+    if (shader.inputs.length > 0) {
+      entries.push({ binding: 1, resource: this.sampler })
+      shader.inputs.forEach((input, index) => {
+        const source = input.textureKey ? this.textures.get(input.textureKey) : undefined
+        entries.push({
+          binding: index + 2,
+          resource: source ? source.view : this.fallbackView,
+        })
+      })
+    }
+    const bindGroup = this.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries,
+    })
+    this.encodeFullscreenPass(encoder, target.view, pipeline, bindGroup)
   }
 
   private encodeFullscreenPass(
@@ -477,6 +571,22 @@ export class WebGpuPreviewRenderer {
     })()
     this.sourcePipelines.set(key, created)
     return created
+  }
+
+  private createSolidTexture(pixels: [number, number, number, number]): GPUTexture {
+    const texture = this.device.createTexture({
+      size: [1, 1, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    })
+    this.device.queue.writeTexture(
+      { texture },
+      new Uint8Array(pixels),
+      { bytesPerRow: 4, rowsPerImage: 1 },
+      { width: 1, height: 1, depthOrArrayLayers: 1 },
+    )
+    this.solidTextures.push(texture)
+    return texture
   }
 
   private destroyTransient(): void {

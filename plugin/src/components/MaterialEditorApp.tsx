@@ -12,6 +12,7 @@ import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
 import { ExportSettingsPanel } from './ExportSettingsPanel'
 import { GraphEditor } from './GraphEditor'
 import { MapPreviewPanel } from './MapPreviewPanel'
+import { PbrSpherePanel } from './PbrSpherePanel'
 import { ValidationPanel } from './ValidationPanel'
 import { WebGpuProbe } from './WebGpuProbe'
 
@@ -132,6 +133,7 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
           />
           <aside className="editor-sidebar">
             <MapPreviewPanel project={project} workspace={workspace} />
+            <PbrSpherePanel project={project} workspace={workspace} />
             <ValidationPanel issues={validationIssues} />
             <section className="connections-panel" aria-label="Connections">
               <h2>Connections</h2>

@@ -89,6 +89,7 @@ select {
 .connections-panel h2,
 .export-settings-panel h2,
 .map-preview-panel h2,
+.pbr-sphere-panel h2,
 .webgpu-probe h2 {
   margin: 0;
   font-weight: 600;
@@ -372,6 +373,7 @@ select {
 .connections-panel,
 .export-settings-panel,
 .map-preview-panel,
+.pbr-sphere-panel,
 .webgpu-probe {
   display: flex;
   flex-direction: column;
