@@ -1,5 +1,5 @@
 # Change: procedural-webgpu-map-preview
-Status: doing
+Status: synced
 Created: 2026-12-15
 Parent: change-material-editor
 
@@ -42,8 +42,8 @@ No requirement text changes. Delivers `MAT-PREVIEW-MAP` and extends `MAT-WEBGPU`
 - [x] AC2 shader generation: each procedural node/output variant generates WGSL with expected bindings/functions and correct uniform packing; optional inputs use fallback defaults — validate: `plugin/src/webgpu/shaderGen.test.ts`.
 - [x] AC3 WebGPU preview execution: renderer creates device/textures/pipelines, runs steps, blits output to canvas, handles failures and disposes resources — validate: `npm run typecheck`, build, unit tests (GPU runtime is best-effort in headless env).
 - [x] AC4 Preview panel UI: right sidebar shows map selector + canvas; switches selected map; re-renders after graph edits; shows validation/unsupported/WebGPU errors; handles unmount cleanup — validate: `plugin/src/components/MapPreviewPanel.test.tsx`.
-- [ ] AC5 Full checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass.
-- [ ] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl`.
+- [x] AC5 Full checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass.
+- [x] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl`.
 
 ## 7. Questions & Decisions
 - [x] Q1: Preview resolution → fixed 256×256 for v1 preview; why: responsive preview independent of 1k/2k/4k export settings.
@@ -57,4 +57,6 @@ No requirement text changes. Delivers `MAT-PREVIEW-MAP` and extends `MAT-WEBGPU`
 - [x] T2 Add WGSL shader generation and uniform packing — files: `plugin/src/webgpu/shaderGen.ts`, `plugin/src/webgpu/shaderGen.test.ts` — verify: `npm test --workspace plugin -- src/webgpu/shaderGen.test.ts`.
 - [x] T3 Add WebGPU preview renderer — files: `plugin/src/webgpu/previewRenderer.ts` — verify: `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`.
 - [x] T4 Add MapPreviewPanel and integrate into editor sidebar — files: `plugin/src/components/MapPreviewPanel.tsx`, `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/styles.css`, `plugin/src/components/MapPreviewPanel.test.tsx` — verify: `npm test`, `npm run typecheck`, `npm run lint`.
-- [ ] T5 Run full checks/build and deploy smoke — files: none — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push + workflow + `curl`.
+- [x] T5 Run full checks/build and deploy smoke — files: none — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push + workflow + `curl`.
+
+Progress note (2026-12-15): implementation and automated verification complete (`npm test` 13 files / 88 tests, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`). Pushed commit `fb45ca4`; Pages run 49651089643 succeeded and deployed manifest/pages/assets return 200.

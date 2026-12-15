@@ -22,6 +22,7 @@
 - Vite production base is `/exo-material/` for the GitHub Pages project site; development keeps `/`.
 - Material projects use schema v1 (`plugin/src/graph/`); graph edits serialize to `*.material.json` through the session; invalid project JSON is reported without overwriting the file.
 - Node editor UI uses custom React HTML cards plus an SVG wire layer; keep node/wire layout constants in `plugin/src/components/graphLayout.ts`.
+- Preview evaluation plans and WGSL live in `plugin/src/webgpu/`; preview targets are fixed 256×256 `rgba8unorm` textures with one fragment pass per reachable output port and a final canvas blit; no WebGL fallback.
 - Exported `metadata.json` stays compatible with `ref/metadata.json`.
 
 ## Boundaries

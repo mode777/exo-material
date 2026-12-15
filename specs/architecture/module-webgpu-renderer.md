@@ -1,24 +1,28 @@
 # Module: WebGPU renderer
-Purpose: Execute material graphs on WebGPU for previews and exported maps; stage 01 provides the capability probe | Code: `plugin/src/webgpu/probe.ts`, `plugin/src/components/WebGpuProbe.tsx`
+Purpose: Probe WebGPU, plan procedural material graphs, generate WGSL and render the selected map preview | Code: `plugin/src/webgpu/`, `plugin/src/components/MapPreviewPanel.tsx`
 
 ## Responsibilities
-- `probeWebGpu(canvas, options)` requests a GPU adapter/device, creates a `webgpu` canvas context, configures it with the preferred format, clears the canvas to a visible color and waits for submitted work; reports adapter info and disposes device/context on request.
-- `WebGpuProbe` React panel runs the probe on mount, displays checking/success/error state plus the canvas, and disposes the handle on unmount.
-- Future stages add WGSL graph evaluation, 2D map previews, a PBR sphere preview and full-resolution export rendering.
+- `probeWebGpu(canvas, options)`: adapter/device/context/canvas-clear diagnostics panel (`WebGpuProbe`) with actionable no-fallback errors and disposal.
+- `buildPreviewPlan(project, outputNodeId, resolution)`: validates the graph, resolves the selected `map-output` input, topologically orders only reachable required node output ports, records input texture bindings and optional `null` fallbacks; image/material inputs return an explicit "not available until stage 04" error.
+- `generateNodeShader(step)`: generates WGSL vertex/fragment shaders and packed 16-float uniform data for `noise`, `voronoi`, `gradient`, `checker`, `blur`, `mix`, `color-ramp`, `math`, `channel-split` and `channel-merge`; rgba8unorm outputs, gray replicated to RGB; binding layout uniform 0, sampler 1 (when inputs exist), textures 2+ in catalog input order.
+- `WebGpuPreviewRenderer`: creates device/context/blit pipeline, renders each plan step to a 256×256 offscreen texture through one fragment pass, blits the selected output to the canvas, serializes renders, reports validation/shader/device failures and disposes textures/buffers/device.
+- `MapPreviewPanel`: right-side map selector + canvas; initializes renderer once, re-renders after graph/project changes, cancels stale render results and disposes on unmount.
 
 ## Interface
-- `probeWebGpu(canvas, { gpu? }) → Promise<{ result, dispose }>`; `result` has `ok`, `stage` (`gpu|adapter|device|context|configure|render|done`), `message`, optional `adapterInfo`.
-- Injecting `gpu` (defaults to `navigator.gpu`) makes failure paths testable; missing `navigator.gpu`, null/rejected adapter, device failure, context failure, configure failure and render failure return actionable messages with no fallback.
-- Errors: all failure messages state WebGPU is required and no WebGL fallback is provided.
+- `buildPreviewPlan(project, outputNodeId, resolution = 256) → { ok: true; plan } | { ok: false; error }`; `getPreviewMapOutputs(project) → { nodeId, map, label }[]`.
+- `generateNodeShader(step) → { code, inputs: { portId, textureKey | null }[], uniforms: Float32Array }`; `packUniforms(step) → Float32Array(16)`.
+- `WebGpuPreviewRenderer.create(canvas, { gpu? }) → Promise<WebGpuPreviewRenderer>`; `renderProject(project, outputNodeId) → Promise<{ ok: true } | { ok: false; error }>`; `dispose()`.
+- Errors: missing WebGPU/adapter/device/context/pipeline or render failures return/throw actionable messages; no WebGL fallback.
 
 ## Relevant details (optional)
-- WebGPU-only constraint: require `navigator.gpu`; no WebGL fallback.
-- Unit tests cover success path (configure, clear pass, submit, dispose) and each failure stage (`plugin/src/webgpu/probe.test.ts`).
-- Real interactive observation inside the deployed Exo shell was not performed (manual Exo access unavailable); runtime availability is reported by the probe UI.
-- Resource limits, texture formats for maps and readback strategy are TBD.
+- Preview resolution is fixed at `PREVIEW_SIZE = 256` for v1, independent of export resolution.
+- Blur is a single-pass 3×3 box blur scaled by radius; optional inputs bind the 1×1 white fallback texture.
+- Tests: `plugin/src/webgpu/graphPlan.test.ts`, `shaderGen.test.ts`, `previewRenderer.test.ts`, `probe.test.ts`, `plugin/src/components/MapPreviewPanel.test.tsx`.
+- WGSL/runtime execution in a real GPU browser was not interactively verified in this headless environment; shader/plan generation and build/deploy smoke are automated.
+- PBR sphere preview, image/material textures and full-resolution export rendering remain future stages.
 
 ## Dependencies (optional)
-- Uses: Node graph (later), Browser WebGPU, `@webgpu/types`
+- Uses: Node graph, Browser WebGPU, `@webgpu/types`
 - Used by: Editor UI, Exporter (later)
 
 ## Decisions (optional)
@@ -26,3 +30,5 @@ Purpose: Execute material graphs on WebGPU for previews and exported maps; stage
 |---|---|---|---|---|
 | 2026-12-15 | WebGPU + WGSL for preview and map generation | User selected WebGPU only | WebGL2-first, WebGL2 fallback | active |
 | 2026-12-15 | Injectable probe module + visible status panel | De-risks device/context availability and keeps failure paths testable without browser GPU | Inline navigator.gpu check only | active |
+| 2026-12-15 | One fragment pass per required node output with offscreen textures + final blit | Simple graph evaluation extensible for image/material inputs in stage 04 | Single mega-shader, CPU evaluation | active |
+| 2026-12-15 | Fixed 256×256 preview target and single-pass blur | Responsive v1 preview with simple shader set | Export-sized preview, multi-pass blur | active |
