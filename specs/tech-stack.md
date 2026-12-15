@@ -18,13 +18,14 @@
 - All Exo shell communication goes through `@exo/plugin-sdk`; never hand-write envelopes, handshakes or messages.
 - Never touch `exo.json` or `/.exo/**`; keep every page inside the plugin root; report dirty honestly; send content only through the save handler; write derived files only via `workspace:files`.
 - Keep the vendored `sdk/` directory unmodified; style with `--exo-*` tokens, `followTheme()` and support dark/light plus high-contrast mapping. Live `theme/changed` updates require `events:subscribe`.
-- The manifest uses exactly the documented fields; current permissions are `workspace:read`, `workspace:write`, `events:subscribe`; `workspace:files` (with `engines.exo >= 0.14.0`) is deferred to the export stage when first used.
+- The manifest uses exactly the documented fields; permissions are `workspace:read`, `workspace:write`, `workspace:files`, `events:subscribe`, with `engines.exo >= 0.14.0`. Export writes use `workspace:files` via session helpers.
 - Vite production base is `/exo-material/` for the GitHub Pages project site; development keeps `/`.
 - Material projects use schema v1 (`plugin/src/graph/`); graph edits serialize to `*.material.json` through the session; invalid project JSON is reported without overwriting the file.
 - Node editor UI uses custom React HTML cards plus an SVG wire layer; keep node/wire layout constants in `plugin/src/components/graphLayout.ts`.
 - Preview evaluation plans and WGSL live in `plugin/src/webgpu/`; preview targets are fixed 256×256 `rgba8unorm` textures with one fragment pass per reachable output port and a final canvas blit; no WebGL fallback.
 - Workspace image/material reads go through `MaterialEditorSession.readTextFile`/`readBinaryFile` (SDK `readFile` encoding `utf8`/`binary`, existing `workspace:read` permission); Material Input resolves Poly Haven-style `metadata.json` `selection.maps` with ARM R=AO, G=Roughness, B=Metalness.
 - PBR sphere preview uses `pbrPlan.ts` (merged/deduped map plans) and `pbrShader.ts` (directionally lit sphere with solid map fallbacks); each preview panel owns its renderer instance.
+- Map export lives in `plugin/src/export/` (`exportPaths.ts`, `imageEncode.ts`, `exportMaterial.ts`) plus headless `WebGpuExportRenderer` in `plugin/src/webgpu/mapExporter.ts`; export writes `<base>_<suffix>_<resolution>.<format>` into the sibling `<base>` folder and never dirties the project session.
 - Exported `metadata.json` stays compatible with `ref/metadata.json`.
 
 ## Boundaries

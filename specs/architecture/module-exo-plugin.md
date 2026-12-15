@@ -2,10 +2,10 @@
 Purpose: Own Exo shell integration, document lifecycle and permission boundaries | Code: `plugin/public/exo-manifest.json`, `plugin/src/controller.ts`, `plugin/src/editor.tsx`, `plugin/src/session.ts`
 
 ## Responsibilities
-- Manifest declares identity `com.mode777.exomaterial`, `**/*.material.json` frame file editor, permissions `workspace:read`, `workspace:write`, `events:subscribe`, and `engines.exo >= 0.1.0`.
+- Manifest declares identity `com.mode777.exomaterial`, `**/*.material.json` frame file editor, permissions `workspace:read`, `workspace:write`, `workspace:files`, `events:subscribe`, and `engines.exo >= 0.14.0`.
 - Controller page registers the declared glob/entry/label and completes registration.
 - Editor entry connects through the SDK, applies and follows shell theme (`theme.css`, `followTheme()`), mounts the React editor app, and handles boot errors.
-- `MaterialEditorSession` owns project load, edit/dirty state, save requests/results, external file changes, shell errors and dispose; it uses SDK methods only (`readFile`, `onSaveRequest`, `onSaveResult`, `onFileChanged`, `setDirty`, `onDispose`, `onError`).
+- `MaterialEditorSession` owns project load, edit/dirty state, save requests/results, external file changes, shell errors and dispose; it uses SDK methods only (`readFile`, `onSaveRequest`, `onSaveResult`, `onFileChanged`, `setDirty`, `onDispose`, `onError`). It also exposes workspace text/binary reads and `workspace:files` mkdir/write helpers with `capabilities.workspaceFiles` checks.
 
 ## Interface
 - Controller: `connectBrowserPlugin()` in register mode → `registration.register({ glob: '**/*.material.json', entry: 'editor.html', label: 'Material' })` → `complete()`.
@@ -15,7 +15,7 @@ Purpose: Own Exo shell integration, document lifecycle and permission boundaries
 - All shell communication uses the vendored `@exo/plugin-sdk`; manifest fields stay exact and all pages stay within the plugin root.
 - Never read or write `exo.json` or `/.exo/**`; external changes never silently replace a dirty buffer.
 - Live theme changes require `events:subscribe`; without it `followTheme()` only applies the initial theme.
-- `workspace:files` and `engines.exo >= 0.14.0` are deferred to stage 06 when exports first use them.
+- `workspace:files` and `engines.exo >= 0.14.0` are declared for export writes; workspace operations fail with an actionable error if the shell lacks `workspaceFiles` capability.
 
 ## Dependencies (optional)
 - Uses: `@exo/plugin-sdk`, Editor UI, Node graph (later), Exporter (later)

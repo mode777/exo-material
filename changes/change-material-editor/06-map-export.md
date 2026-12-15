@@ -1,5 +1,5 @@
 # Change: map-export
-Status: doing
+Status: synced
 Created: 2026-12-15
 Parent: change-material-editor
 
@@ -44,8 +44,8 @@ No requirement text changes. Delivers `MAT-EXPORT-MAPS`, `MAT-EXPORT-SETTINGS`, 
 - [x] AC2 PNG/JPG encoding and readback helpers: pixels encode via available canvas API; resolution/name helpers and row packing correct; encoder errors actionable — validate: `imageEncode.test.ts`, `exportPaths.test.ts`.
 - [x] AC3 `MAT-EXPORT-WORKSPACE` + permission: manifest declares `workspace:files` and `engines.exo >=0.14.0`; session wraps `mkdir`/`writeFile`, handles unavailable capability/permission and workspace write errors — validate: `manifest.test.ts`, `editor.test.ts`.
 - [x] AC4 UI: sidebar Export button disabled while exporting, shows success folder/file count or error; does not dirty or change project content — validate: `ExportPanel.test.tsx`, `MaterialEditorApp.test.tsx`.
-- [ ] AC5 Full checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass.
-- [ ] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 (manifest includes new permissions/engine) — validate: workflow run + `curl`.
+- [x] AC5 Full checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass.
+- [x] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 (manifest includes new permissions/engine) — validate: workflow run + `curl`.
 
 ## 7. Questions & Decisions
 - [x] Q1: Manifest permission change → add `workspace:files`, bump `engines.exo` to `>=0.14.0`; why: required for derived export files (user approved human gate).
@@ -60,4 +60,6 @@ No requirement text changes. Delivers `MAT-EXPORT-MAPS`, `MAT-EXPORT-SETTINGS`, 
 - [x] T3 Add image encoder and export orchestrator with injected renderer/encoder tests — files: `plugin/src/export/imageEncode.ts`, `plugin/src/export/imageEncode.test.ts`, `plugin/src/export/exportMaterial.ts`, `plugin/src/export/exportMaterial.test.ts` — verify: `npm test`.
 - [x] T4 Add WebGPU full-resolution export renderer with readback — files: `plugin/src/webgpu/mapExporter.ts`, `plugin/src/webgpu/mapExporter.test.ts` — verify: `npm test`, `npm run typecheck`, `npm run lint`.
 - [x] T5 Add ExportPanel, wire session writer/workspace into App, tests and styles — files: `plugin/src/components/ExportPanel.tsx`, `plugin/src/components/ExportPanel.test.tsx`, `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/components/MaterialEditorApp.test.tsx`, `plugin/src/styles.css` — verify: `npm test`.
-- [ ] T6 Run full checks/build and deploy smoke — files: none — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push + workflow + `curl`.
+- [x] T6 Run full checks/build and deploy smoke — files: none — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push + workflow + `curl`.
+
+Progress note (2026-12-15): implementation and automated verification complete (`npm test` 22 files / 123 tests, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`). Pushed commit `239163e`; Pages run 49658263358 succeeded; deployed manifest has `workspace:files` + `engines.exo >=0.14.0` and pages/assets return 200.
