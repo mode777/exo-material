@@ -21,8 +21,8 @@
 | Module | Responsibility | Depends on | Code / spec |
 |---|---|---|---|
 | Exo plugin integration | Manifest, controller/editor pages, registration, SDK save/dirty lifecycle, theme following | `@exo/plugin-sdk` | `plugin/public/exo-manifest.json`, `plugin/src/controller.ts`, `plugin/src/editor.tsx`, `plugin/src/session.ts` / `module-exo-plugin.md` |
-| Editor UI | React editor shell, document/status surface, temporary raw-JSON project textarea, theme-token styling | Exo plugin integration, WebGPU probe | `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/styles.css` |
-| Node graph | Graph model, node catalog, validation, serialization, Material Input resolution | Exo workspace reads | `TBD` / `module-node-graph.md` |
+| Editor UI | React editor shell, SVG/HTML node canvas, validation/connections/export settings sidebar, status surface, theme-token styling | Exo plugin integration, node graph, WebGPU probe | `plugin/src/components/MaterialEditorApp.tsx`, `GraphEditor.tsx`, `NodeCard.tsx`, `graphLayout.ts` / `plugin/src/styles.css` |
+| Node graph | Schema v1 parse/serialize/mutations, node catalog, structural validation, Material Input resolution (stage 04) | Exo workspace reads (stage 04) | `plugin/src/graph/` / `module-node-graph.md` |
 | WebGPU renderer | Compile/evaluate graph on GPU and render previews/exports; currently an adapter/device/canvas-clear probe only | Node graph, WebGPU | `plugin/src/webgpu/probe.ts`, `plugin/src/components/WebGpuProbe.tsx` / `module-webgpu-renderer.md` |
 | Exporter | Encode PNG/JPG maps, write sibling export folder, generate `metadata.json` | WebGPU renderer, node graph, `workspace:files` | `TBD` / `module-exporter.md` |
 
@@ -40,3 +40,5 @@
 | 2026-12-15 | Export metadata matches `ref/metadata.json` | Compatibility with Poly Haven-style metadata consumers | Own minimal schema, both formats | active |
 | 2026-12-15 | Add `events:subscribe` to stage 01 manifest permissions | Required for live `theme/changed` updates through `followTheme()` | Initial theme only | active |
 | 2026-12-15 | Use React 19, Vite 8, Vitest, ESLint + `tsc --noEmit` | Verified toolchain and template compatibility | Deferring checks, vanilla DOM UI | active |
+| 2026-12-15 | Custom React HTML nodes + SVG wires for graph editing | Minimal dependencies and full `--exo-*` theme control; jsdom-testable | External graph library | active |
+| 2026-12-15 | Project schema v1 with `nodes`/`connections`/`exportSettings` | Stable round-trip persistence and future versioning point | Ad-hoc raw JSON textarea | active |

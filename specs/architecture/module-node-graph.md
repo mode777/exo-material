@@ -1,25 +1,34 @@
 # Module: Node graph
-Purpose: Material graph data model, node catalog, validation and Material Input resolution | Code: `TBD`
+Purpose: Material graph schema, catalog, mutations and structural validation | Code: `plugin/src/graph/`
 
 ## Responsibilities
-- Hold nodes, typed ports, connections, node parameters, preview/output selection and export settings; serialize to and from `*.material.json`.
-- Provide node types: procedural generators (noise, Voronoi, gradients, patterns), image inputs, Material Input, filters/blends/color ramps, math/channel operations and PBR map outputs.
-- Resolve Material Input nodes from a workspace material folder containing `metadata.json` and map images; expose the full map stack and individual maps/channels as image outputs.
-- Validate required outputs, compatible connections and missing source files before rendering/export.
+- Own project schema v1 (`schemaVersion`, `nodes` with `id`/`type`/`x`/`y`/`params`, `connections` with `id`/`from`/`to`, `exportSettings` with `resolution`/`format`/`jpgQuality`).
+- Catalog node types: generators (`noise`, `voronoi`, `gradient`, `checker`), inputs (`image`, `material`), filter/blend/ramp (`blur`, `mix`, `color-ramp`), math/channel (`math`, `channel-split`, `channel-merge`) and `map-output` for `baseColor`/`normal`/`roughness`/`metalness`/`ao`/`height`.
+- Parse/serialize project JSON and provide immutable graph mutations (add/remove/move node, update params, add/remove connection, update export settings).
+- Validate schema, node ids/types/params/positions, map output uniqueness, connection endpoints/port kinds, duplicate/multiple connections, required inputs, cycles, configured map outputs and export settings.
+- Material Input currently exposes static map output ports; workspace metadata-driven resolution and source-file validation remain stage 04 work.
 
 ## Interface
-- Graph operations (add/remove/connect/edit node, load/save project) and validation results: TBD exact signatures.
-- Material Input resolution: workspace folder → map stack + individual map/channel image handles; errors: missing/invalid `metadata.json` or unreadable images surfaced to UI.
+- `parseProjectText(text) → { ok: true; project } | { ok: false; error }`; empty text yields an empty v1 project with default export settings `{ resolution: '2k', format: 'jpg', jpgQuality: 0.9 }`. `serializeProject(project) → string` (2-space JSON + newline).
+- Mutations: `addNode`, `removeNode` (also removes attached connections), `moveNode`, `updateNodeParams`, `removeConnection`, `updateExportSettings`; `addConnection(project, from, to) → { ok: true; project; connection } | { ok: false; error }`.
+- Validation: `validateProject(project) → ValidationIssue[]` (`severity`, `code`, `message`, optional `nodeId`/`connectionId`); helpers `portConnectionError`, `wouldCreateCycle`, `checkNewConnection`.
+- Catalog helpers: `NODE_DEFINITIONS`, `getNodeDefinition`, `defaultParams`, `findPort`, `PBR_MAPS`, `MAP_OUTPUT_KINDS`, `expectedOutputKind`.
 
 ## Relevant details (optional)
-- Node graph is lowered/compiled into WebGPU work by the renderer; lowering boundary is TBD.
-- Project schema versioning/version migration is TBD.
+- Port data kinds are `color`, `gray` and `normal`; connections require matching kinds. `map-output` input kind is `any` and is checked against the node's `map` parameter (baseColor → color, normal → normal, roughness/metalness/ao/height → gray).
+- Optional ports: `math.b` and `channel-merge.a`. Validation error codes include `invalid-schema-version`, `invalid-export-settings`, `duplicate-node-id`, `unknown-node-type`, `invalid-node-position`, `invalid-param`, `duplicate-map-output`, `missing-map-output`, `duplicate-connection-id`, `duplicate-connection`, `invalid-connection`, `missing-required-input`, `multiple-input-connections`, `cycle`.
+- Tests: `plugin/src/graph/catalog.test.ts`, `project.test.ts`, `validate.test.ts`.
+- Material Input resolution: workspace folder → map/channel handles; errors surfaced to UI (stage 04, TBD).
+- Graph lowering/compilation into WebGPU work is TBD (stage 03).
 
 ## Dependencies (optional)
-- Uses: Exo workspace file reads
-- Used by: Editor UI, WebGPU renderer, Exporter
+- Uses: Exo workspace file reads (stage 04)
+- Used by: Editor UI, WebGPU renderer (later), Exporter (later)
 
 ## Decisions (optional)
 | Date | Decision | Why | Alternatives | Status |
 |---|---|---|---|---|
 | 2026-12-15 | Material Input loads a workspace folder with Poly Haven-style `metadata.json` | Reuses reference metadata structure and real material folders | Arbitrary image folder or exported-only packages | active |
+| 2026-12-15 | Schema v1 with absolute node `x`/`y` and `schemaVersion` | Simple deterministic persistence and future migration point | Nested layout/normalized coordinates | active |
+| 2026-12-15 | Port kinds `color`/`gray`/`normal` + `map-output` `any` input checked by map type | Structural validation without conversion-node explosion | Untyped image ports, explicit conversion nodes | active |
+| 2026-12-15 | Default export settings 2k / jpg / quality 0.9 | Matches reference metadata selection and requirement default | Fixed PNG/2k | active |

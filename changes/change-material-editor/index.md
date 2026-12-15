@@ -18,7 +18,7 @@ The repo has a confirmed nanospec baseline and reference material metadata (`ref
 
 ## Roadmap
 - [x] 01-plugin-shell-webgpu-smoke: Exo plugin scaffold opens/saves `*.material.json` in a themed frame editor with honest dirty lifecycle and shows WebGPU availability/unsupported state — depends on: none — synced
-- [ ] 02-graph-editor-and-save: Author, validate, save and reload the v1 node graph (nodes, connections, parameters, export settings) as `*.material.json` — depends on: 01
+- [x] 02-graph-editor-and-save: Author, validate, save and reload the v1 node graph (nodes, connections, parameters, export settings) as `*.material.json` — depends on: 01 — synced
 - [ ] 03-procedural-webgpu-map-preview: Evaluate procedural generators, filters/blends/ramps, math/channel nodes and map outputs on WebGPU and show the selected map in the right-side 2D preview — depends on: 02
 - [ ] 04-image-and-material-inputs: Image input and Material Input nodes load workspace material folders (`metadata.json` + map images), expose the map stack and individual maps/channels, and feed graph/preview — depends on: 03
 - [ ] 05-pbr-sphere-preview: Render a real-time lit PBR sphere in the right-side panel from generated PBR maps — depends on: 04

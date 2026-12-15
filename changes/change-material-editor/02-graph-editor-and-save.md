@@ -1,5 +1,5 @@
 # Change: graph-editor-and-save
-Status: doing
+Status: synced
 Created: 2026-12-15
 Parent: change-material-editor
 
@@ -62,7 +62,7 @@ No requirement text changes. Delivers the full graph persistence for `MAT-SAVE`,
 - [x] AC3 `MAT-GRAPH-VALIDATE`: invalid JSON/schema, unknown node types/ports, duplicate ids, mismatched port kinds, duplicate connections, cycles, duplicate map outputs, unconnected required inputs and missing map output are reported; connection helper rejects incompatible/cyclic links — validate: `plugin/src/graph/validate.test.ts` + `project.test.ts`.
 - [x] AC4 Editor UI: replacing raw JSON placeholder, users can add/drag/delete nodes, edit params/export settings, connect output→input ports, remove connections; validation issues render; edits mark dirty via session — validate: jsdom React tests in `plugin/src/components/` + existing session tests.
 - [x] AC5 Build and checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass; production assets stay under `/exo-material/` — validate: run commands fresh.
-- [ ] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl` (external push approved earlier).
+- [x] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl` (external push approved earlier).
 
 ## 7. Questions & Decisions
 - [x] Q1: Node editor implementation → custom React HTML nodes + SVG wires, no graph library; why: minimal dependencies, full theme token control, enough for v1 graph interactions.
@@ -78,4 +78,6 @@ No requirement text changes. Delivers the full graph persistence for `MAT-SAVE`,
 - [x] T4 Add jsdom/React test deps and build graph editor components — files: `plugin/package.json`, `plugin/vitest.config.ts`, `plugin/src/components/GraphEditor.tsx`, `plugin/src/components/NodeCard.tsx`, `plugin/src/components/ExportSettingsPanel.tsx`, `plugin/src/components/ValidationPanel.tsx`, `plugin/src/styles.css` — verify: `npm run build --workspace plugin`, `npm run typecheck`, `npm run lint`.
 - [x] T5 Replace raw JSON placeholder in `MaterialEditorApp` with graph editor bound to session load/save — files: `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/components/GraphEditor.tsx` — verify: `npm test`, component interaction tests.
 - [x] T6 Add component interaction tests for add/connect/reject/delete/params/export/save + invalid JSON handling — files: `plugin/src/components/MaterialEditorApp.test.tsx`, `plugin/vitest.config.ts` — verify: `npm test`.
-- [ ] T7 Run full checks/build and deploy smoke — files: none (verification) — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push/deploy workflow + `curl` deployed assets.
+- [x] T7 Run full checks/build and deploy smoke — files: none (verification) — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push/deploy workflow + `curl` deployed assets.
+
+Progress note (2026-12-15): implementation and automated verification complete (`npm test` 9 files / 66 tests, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`). Pushed commit `3af9485`; Pages run 49646653606 succeeded and deployed manifest/editor/assets return 200 with CORS.

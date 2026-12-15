@@ -2,7 +2,7 @@
 
 ## Stack
 - Language/runtime: TypeScript (`strict`) in the browser; Node.js 22 for CI (deploy workflow); Node.js 24 used locally; npm workspaces with committed `package-lock.json`.
-- Frameworks/libraries: Exo plugin template with vendored `@exo/plugin-sdk` 1.12.0 (kept unmodified); React 19; Vite 8 with `@vitejs/plugin-react`; WebGPU + WGSL with `@webgpu/types`; Vitest 5 for unit tests; ESLint 10 with `typescript-eslint`.
+- Frameworks/libraries: Exo plugin template with vendored `@exo/plugin-sdk` 1.12.0 (kept unmodified); React 19; Vite 8 with `@vitejs/plugin-react`; WebGPU + WGSL with `@webgpu/types`; Vitest 5 with jsdom and `@testing-library/react`/`user-event` for unit/component tests; ESLint 10 with `typescript-eslint`.
 - Data/storage: Exo workspace files (`*.material.json`, source material folders, exported maps and `metadata.json`); no backend.
 - Infrastructure/platform: Static site built to `plugin/dist` and deployed to GitHub Pages (workflow build), loaded as a cross-origin sandboxed Exo plugin iframe. Dev server runs at `http://localhost:5175/`.
 
@@ -20,7 +20,8 @@
 - Keep the vendored `sdk/` directory unmodified; style with `--exo-*` tokens, `followTheme()` and support dark/light plus high-contrast mapping. Live `theme/changed` updates require `events:subscribe`.
 - The manifest uses exactly the documented fields; current permissions are `workspace:read`, `workspace:write`, `events:subscribe`; `workspace:files` (with `engines.exo >= 0.14.0`) is deferred to the export stage when first used.
 - Vite production base is `/exo-material/` for the GitHub Pages project site; development keeps `/`.
-- The temporary raw-JSON project textarea is a stage 01 shell placeholder and is replaced by the node editor in stage 02.
+- Material projects use schema v1 (`plugin/src/graph/`); graph edits serialize to `*.material.json` through the session; invalid project JSON is reported without overwriting the file.
+- Node editor UI uses custom React HTML cards plus an SVG wire layer; keep node/wire layout constants in `plugin/src/components/graphLayout.ts`.
 - Exported `metadata.json` stays compatible with `ref/metadata.json`.
 
 ## Boundaries
