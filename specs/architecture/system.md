@@ -23,7 +23,7 @@
 | Exo plugin integration | Manifest, controller/editor pages, registration, SDK save/dirty lifecycle, theme following | `@exo/plugin-sdk` | `plugin/public/exo-manifest.json`, `plugin/src/controller.ts`, `plugin/src/editor.tsx`, `plugin/src/session.ts` / `module-exo-plugin.md` |
 | Editor UI | React editor shell, SVG/HTML node canvas, map preview + validation/connections/export settings sidebar, status surface, theme-token styling | Exo plugin integration, node graph, WebGPU renderer | `plugin/src/components/MaterialEditorApp.tsx`, `GraphEditor.tsx`, `NodeCard.tsx`, `MapPreviewPanel.tsx`, `graphLayout.ts` / `plugin/src/styles.css` |
 | Node graph | Schema v1 parse/serialize/mutations, node catalog, structural validation, Material Input resolution (stage 04) | Exo workspace reads (stage 04) | `plugin/src/graph/` / `module-node-graph.md` |
-| WebGPU renderer | WebGPU probe; preview planner, WGSL shader generation and ping-pong map preview rendering for procedural nodes; future PBR sphere/export rendering | Node graph, WebGPU | `plugin/src/webgpu/probe.ts`, `graphPlan.ts`, `shaderGen.ts`, `previewRenderer.ts`, `plugin/src/components/MapPreviewPanel.tsx` / `module-webgpu-renderer.md` |
+| WebGPU renderer | WebGPU probe; preview planner, WGSL shader generation, procedural + workspace image/material source rendering and ping-pong map preview; future PBR sphere/export rendering | Node graph, WebGPU, Exo workspace reads | `plugin/src/webgpu/probe.ts`, `graphPlan.ts`, `shaderGen.ts`, `workspaceSources.ts`, `previewRenderer.ts`, `plugin/src/components/MapPreviewPanel.tsx` / `module-webgpu-renderer.md` |
 | Exporter | Encode PNG/JPG maps, write sibling export folder, generate `metadata.json` | WebGPU renderer, node graph, `workspace:files` | `TBD` / `module-exporter.md` |
 
 ## Other concerns
@@ -42,4 +42,5 @@
 | 2026-12-15 | Use React 19, Vite 8, Vitest, ESLint + `tsc --noEmit` | Verified toolchain and template compatibility | Deferring checks, vanilla DOM UI | active |
 | 2026-12-15 | Custom React HTML nodes + SVG wires for graph editing | Minimal dependencies and full `--exo-*` theme control; jsdom-testable | External graph library | active |
 | 2026-12-15 | Project schema v1 with `nodes`/`connections`/`exportSettings` | Stable round-trip persistence and future versioning point | Ad-hoc raw JSON textarea | active |
-| 2026-12-15 | Preview evaluates one fragment pass per reachable output port at 256×256 + final blit | Simple deterministic procedural preview extensible for textures in stage 04 | Mega-shader, CPU rendering | active |
+| 2026-12-15 | Preview evaluates one fragment pass per reachable output port at 256×256 + final blit | Simple deterministic preview; source textures are copied/channel-extracted into the same target format | Mega-shader, CPU rendering | active |
+| 2026-12-15 | Material metadata uses Poly Haven-style `selection.maps` with ARM R/G/B = AO/Roughness/Metalness | Matches `ref/metadata.json` and real material folders | Arbitrary folder scan, separate plugins per naming scheme | active |

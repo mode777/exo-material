@@ -6,7 +6,7 @@ Purpose: Material graph schema, catalog, mutations and structural validation | C
 - Catalog node types: generators (`noise`, `voronoi`, `gradient`, `checker`), inputs (`image`, `material`), filter/blend/ramp (`blur`, `mix`, `color-ramp`), math/channel (`math`, `channel-split`, `channel-merge`) and `map-output` for `baseColor`/`normal`/`roughness`/`metalness`/`ao`/`height`.
 - Parse/serialize project JSON and provide immutable graph mutations (add/remove/move node, update params, add/remove connection, update export settings).
 - Validate schema, node ids/types/params/positions, map output uniqueness, connection endpoints/port kinds, duplicate/multiple connections, required inputs, cycles, configured map outputs and export settings.
-- Material Input currently exposes static map output ports; workspace metadata-driven resolution and source-file validation remain stage 04 work.
+- Material Input exposes `diffuse`/`normal`/`roughness`/`metalness`/`ao`/`height`; workspace metadata resolution and packed ARM channel mapping (R=AO, G=Roughness, B=Metalness) live in `plugin/src/webgpu/workspaceSources.ts` and are consumed by the preview renderer.
 
 ## Interface
 - `parseProjectText(text) → { ok: true; project } | { ok: false; error }`; empty text yields an empty v1 project with default export settings `{ resolution: '2k', format: 'jpg', jpgQuality: 0.9 }`. `serializeProject(project) → string` (2-space JSON + newline).
@@ -22,7 +22,7 @@ Purpose: Material graph schema, catalog, mutations and structural validation | C
 - Graph lowering/compilation into WebGPU work is TBD (stage 03).
 
 ## Dependencies (optional)
-- Uses: Exo workspace file reads (stage 04)
+- Uses: Exo workspace reads via session (`workspace:read`)
 - Used by: Editor UI, WebGPU renderer (later), Exporter (later)
 
 ## Decisions (optional)

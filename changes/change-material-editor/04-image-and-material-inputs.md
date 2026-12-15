@@ -1,5 +1,5 @@
 # Change: image-and-material-inputs
-Status: doing
+Status: synced
 Created: 2026-12-15
 Parent: change-material-editor
 
@@ -40,8 +40,8 @@ No requirement text changes. Delivers `MAT-MATERIAL-INPUT` source loading/channe
 - [x] AC2 Workspace access: session forwards UTF-8 text and binary reads and preserves existing load/save/dirty/file-change behaviour — validate: `plugin/src/editor.test.ts` additions.
 - [x] AC3 Preview sources: planner accepts image/material steps; renderer resolves workspace files, decodes/uploads images, renders copy/channel-extract passes and reports source errors; procedural pipeline unchanged — validate: plan/shader/renderer tests + typecheck/build.
 - [x] AC4 UI integration: MapPreviewPanel receives workspace reader, passes it to rendering, shows source errors, updates on edits/selection — validate: `MapPreviewPanel.test.tsx` + `MaterialEditorApp.test.tsx`.
-- [ ] AC5 Full checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass.
-- [ ] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl`.
+- [x] AC5 Full checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass.
+- [x] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl`.
 
 ## 7. Questions & Decisions
 - [x] Q1: Workspace access path → session helpers over SDK `readFile(path, 'utf8'|'binary')`; why: existing `workspace:read` permission, no new consent.
@@ -55,4 +55,6 @@ No requirement text changes. Delivers `MAT-MATERIAL-INPUT` source loading/channe
 - [x] T2 Add session workspace text/binary readers — files: `plugin/src/session.ts`, `plugin/src/editor.test.ts`, `plugin/src/components/MaterialEditorApp.test.tsx` — verify: `npm test`.
 - [x] T3 Extend preview plan and renderer for image/material sources + source shaders — files: `plugin/src/webgpu/graphPlan.ts`, `plugin/src/webgpu/graphPlan.test.ts`, `plugin/src/webgpu/shaderGen.ts`, `plugin/src/webgpu/shaderGen.test.ts`, `plugin/src/webgpu/previewRenderer.ts`, `plugin/src/webgpu/previewRenderer.test.ts` — verify: `npm test`, `npm run typecheck`, `npm run lint`.
 - [x] T4 Wire workspace reader into MapPreviewPanel/App and test source error/update flow — files: `plugin/src/components/MapPreviewPanel.tsx`, `plugin/src/components/MapPreviewPanel.test.tsx`, `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/components/MaterialEditorApp.test.tsx` — verify: `npm test`.
-- [ ] T5 Run full checks/build and deploy smoke — files: none — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push + workflow + `curl`.
+- [x] T5 Run full checks/build and deploy smoke — files: none — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push + workflow + `curl`.
+
+Progress note (2026-12-15): implementation and automated verification complete (`npm test` 14 files / 96 tests, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`). Pushed commit `830c661`; Pages run 49654590761 succeeded and deployed manifest/pages/assets return 200.
