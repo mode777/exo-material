@@ -24,6 +24,7 @@
 - Node editor UI uses custom React HTML cards plus an SVG wire layer; keep node/wire layout constants in `plugin/src/components/graphLayout.ts`.
 - Preview evaluation plans and WGSL live in `plugin/src/webgpu/`; preview targets are fixed 256×256 `rgba8unorm` textures with one fragment pass per reachable output port and a final canvas blit; no WebGL fallback.
 - Workspace image/material reads go through `MaterialEditorSession.readTextFile`/`readBinaryFile` (SDK `readFile` encoding `utf8`/`binary`, existing `workspace:read` permission); Material Input resolves Poly Haven-style `metadata.json` `selection.maps` with ARM R=AO, G=Roughness, B=Metalness.
+- PBR sphere preview uses `pbrPlan.ts` (merged/deduped map plans) and `pbrShader.ts` (directionally lit sphere with solid map fallbacks); each preview panel owns its renderer instance.
 - Exported `metadata.json` stays compatible with `ref/metadata.json`.
 
 ## Boundaries

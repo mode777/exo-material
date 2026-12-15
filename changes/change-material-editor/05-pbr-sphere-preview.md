@@ -1,5 +1,5 @@
 # Change: pbr-sphere-preview
-Status: doing
+Status: synced
 Created: 2026-12-15
 Parent: change-material-editor
 
@@ -40,8 +40,8 @@ No requirement text changes. Delivers `MAT-PREVIEW-PBR`.
 - [x] AC2 PBR sphere shader: WGSL declares sampler + five map bindings, ray-sphere/tangent normal/PBR lighting code and standard vertex/fragment entry points — validate: `plugin/src/webgpu/pbrShader.test.ts`.
 - [x] AC3 Sphere rendering: `renderSphere` creates pipeline/fallback textures, executes merged steps once, binds map textures or fallbacks, renders to canvas, handles errors and disposes — validate: `npm test`, typecheck/lint/build.
 - [x] AC4 Sphere panel: right sidebar shows sphere canvas, updates after graph edits, surfaces errors, disposes on unmount — validate: `PbrSpherePanel.test.tsx` + `MaterialEditorApp.test.tsx`.
-- [ ] AC5 Full checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass.
-- [ ] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl`.
+- [x] AC5 Full checks: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin` pass.
+- [x] AC6 Deployed smoke: pushed `main` triggers successful Pages workflow and deployed manifest/pages/assets return 200 — validate: workflow run + `curl`.
 
 ## 7. Questions & Decisions
 - [x] Q1: Sphere lighting model → simple fixed directional + ambient Cook-Torrance-style PBR shader without IBL; why: preview value with minimal shader complexity.
@@ -54,4 +54,6 @@ No requirement text changes. Delivers `MAT-PREVIEW-PBR`.
 - [x] T2 Add PBR sphere WGSL shader and tests — files: `plugin/src/webgpu/pbrShader.ts`, `plugin/src/webgpu/pbrShader.test.ts` — verify: `npm test --workspace plugin -- src/webgpu/pbrShader.test.ts`.
 - [x] T3 Extend preview renderer with sphere pipeline/fallbacks and `renderSphere` — files: `plugin/src/webgpu/previewRenderer.ts` — verify: `npm test`, `npm run typecheck`, `npm run lint`.
 - [x] T4 Add PbrSpherePanel and integrate into editor sidebar with tests — files: `plugin/src/components/PbrSpherePanel.tsx`, `plugin/src/components/PbrSpherePanel.test.tsx`, `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/components/MaterialEditorApp.test.tsx`, `plugin/src/styles.css` — verify: `npm test`.
-- [ ] T5 Run full checks/build and deploy smoke — files: none — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push + workflow + `curl`.
+- [x] T5 Run full checks/build and deploy smoke — files: none — verify: `npm test`, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`; push + workflow + `curl`.
+
+Progress note (2026-12-15): implementation and automated verification complete (`npm test` 17 files / 105 tests, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`). Pushed commit `64be67c`; Pages run 49655913852 succeeded and deployed manifest/pages/assets return 200.

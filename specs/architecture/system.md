@@ -21,9 +21,9 @@
 | Module | Responsibility | Depends on | Code / spec |
 |---|---|---|---|
 | Exo plugin integration | Manifest, controller/editor pages, registration, SDK save/dirty lifecycle, theme following | `@exo/plugin-sdk` | `plugin/public/exo-manifest.json`, `plugin/src/controller.ts`, `plugin/src/editor.tsx`, `plugin/src/session.ts` / `module-exo-plugin.md` |
-| Editor UI | React editor shell, SVG/HTML node canvas, map preview + validation/connections/export settings sidebar, status surface, theme-token styling | Exo plugin integration, node graph, WebGPU renderer | `plugin/src/components/MaterialEditorApp.tsx`, `GraphEditor.tsx`, `NodeCard.tsx`, `MapPreviewPanel.tsx`, `graphLayout.ts` / `plugin/src/styles.css` |
+| Editor UI | React editor shell, SVG/HTML node canvas, map + PBR sphere preview + validation/connections/export settings sidebar, status surface, theme-token styling | Exo plugin integration, node graph, WebGPU renderer | `plugin/src/components/MaterialEditorApp.tsx`, `GraphEditor.tsx`, `NodeCard.tsx`, `MapPreviewPanel.tsx`, `PbrSpherePanel.tsx`, `graphLayout.ts` / `plugin/src/styles.css` |
 | Node graph | Schema v1 parse/serialize/mutations, node catalog, structural validation, Material Input resolution (stage 04) | Exo workspace reads (stage 04) | `plugin/src/graph/` / `module-node-graph.md` |
-| WebGPU renderer | WebGPU probe; preview planner, WGSL shader generation, procedural + workspace image/material source rendering and ping-pong map preview; future PBR sphere/export rendering | Node graph, WebGPU, Exo workspace reads | `plugin/src/webgpu/probe.ts`, `graphPlan.ts`, `shaderGen.ts`, `workspaceSources.ts`, `previewRenderer.ts`, `plugin/src/components/MapPreviewPanel.tsx` / `module-webgpu-renderer.md` |
+| WebGPU renderer | WebGPU probe; preview planner, WGSL shader generation, procedural + workspace image/material source rendering, ping-pong map preview and PBR sphere preview; future export rendering | Node graph, WebGPU, Exo workspace reads | `plugin/src/webgpu/probe.ts`, `graphPlan.ts`, `shaderGen.ts`, `workspaceSources.ts`, `pbrPlan.ts`, `pbrShader.ts`, `previewRenderer.ts`, `plugin/src/components/MapPreviewPanel.tsx`, `PbrSpherePanel.tsx` / `module-webgpu-renderer.md` |
 | Exporter | Encode PNG/JPG maps, write sibling export folder, generate `metadata.json` | WebGPU renderer, node graph, `workspace:files` | `TBD` / `module-exporter.md` |
 
 ## Other concerns
@@ -44,3 +44,4 @@
 | 2026-12-15 | Project schema v1 with `nodes`/`connections`/`exportSettings` | Stable round-trip persistence and future versioning point | Ad-hoc raw JSON textarea | active |
 | 2026-12-15 | Preview evaluates one fragment pass per reachable output port at 256×256 + final blit | Simple deterministic preview; source textures are copied/channel-extracted into the same target format | Mega-shader, CPU rendering | active |
 | 2026-12-15 | Material metadata uses Poly Haven-style `selection.maps` with ARM R/G/B = AO/Roughness/Metalness | Matches `ref/metadata.json` and real material folders | Arbitrary folder scan, separate plugins per naming scheme | active |
+| 2026-12-15 | PBR sphere preview uses a self-contained directional Cook-Torrance shader with solid fallbacks | No IBL assets required; works with partial map sets | IBL environment, require all maps | active |
