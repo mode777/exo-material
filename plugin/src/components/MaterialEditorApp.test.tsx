@@ -20,6 +20,15 @@ vi.mock('../webgpu/probe', () => ({
   })),
 }))
 
+vi.mock('../webgpu/previewRenderer', () => ({
+  WebGpuPreviewRenderer: {
+    create: vi.fn(async () => ({
+      renderProject: vi.fn(async () => ({ ok: true })),
+      dispose: vi.fn(),
+    })),
+  },
+}))
+
 afterEach(() => cleanup())
 
 class FakeBridge implements SessionBridge {

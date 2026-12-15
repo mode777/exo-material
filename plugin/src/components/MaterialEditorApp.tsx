@@ -10,6 +10,7 @@ import type { MaterialProject } from '../graph/types'
 import type { MaterialEditorSession, SessionState } from '../session'
 import { ExportSettingsPanel } from './ExportSettingsPanel'
 import { GraphEditor } from './GraphEditor'
+import { MapPreviewPanel } from './MapPreviewPanel'
 import { ValidationPanel } from './ValidationPanel'
 import { WebGpuProbe } from './WebGpuProbe'
 
@@ -121,6 +122,7 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
             onSelectNode={setSelectedNodeId}
           />
           <aside className="editor-sidebar">
+            <MapPreviewPanel project={project} />
             <ValidationPanel issues={validationIssues} />
             <section className="connections-panel" aria-label="Connections">
               <h2>Connections</h2>
