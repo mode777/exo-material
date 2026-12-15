@@ -74,7 +74,10 @@ function setup() {
   })
   const writer = {
     ensureDirectory: vi.fn(async () => undefined),
-    writeFile: vi.fn(async (path: string) => ({ path, version: 'v1' })),
+    writeFile: vi.fn(async (...args: [string, ArrayBuffer | Uint8Array]) => {
+      void args
+      return { path: args[0], version: 'v1' }
+    }),
   }
   return { renderer, renderMapPixels, encodeImage, writer }
 }
@@ -93,6 +96,7 @@ describe('exportMaterialProject', () => {
     expect(result).toMatchObject({
       ok: true,
       folder: '/materials/rock',
+      metadataPath: '/materials/rock/metadata.json',
       files: [
         {
           map: 'baseColor',
@@ -124,7 +128,18 @@ describe('exportMaterialProject', () => {
       'jpg',
       0.75,
     ])
-    expect(writer.writeFile).toHaveBeenCalledTimes(2)
+    expect(writer.writeFile).toHaveBeenCalledTimes(3)
+    const metadataCall = writer.writeFile.mock.calls[2]
+    expect(metadataCall[0]).toBe('/materials/rock/metadata.json')
+    const metadata = JSON.parse(new TextDecoder().decode(metadataCall[1]))
+    expect(metadata.schemaVersion).toBe(1)
+    expect(metadata.selection.folder).toBe('/materials/rock')
+    expect(metadata.selection.maps.map((entry: { key: string }) => entry.key)).toEqual([
+      'baseColor',
+      'roughness',
+    ])
+    expect(metadata.files.baseColor['2k'].jpg.size).toBe(3)
+    expect(metadata.selection.maps[0].md5).toMatch(/^[0-9a-f]{32}$/)
   })
 
   it('uses 4k pixels and png extension when configured', async () => {
@@ -224,5 +239,27 @@ describe('exportMaterialProject', () => {
     })
     expect(writeError.ok).toBe(false)
     if (!writeError.ok) expect(writeError.error).toContain('quota exceeded')
+  })
+
+  it('surfaces metadata.json write failures', async () => {
+    const { renderer, encodeImage, writer } = setup()
+    writer.writeFile
+      .mockResolvedValueOnce({ path: '/materials/rock/rock_diff_2k.jpg', version: 'v1' })
+      .mockResolvedValueOnce({ path: '/materials/rock/rock_rough_2k.jpg', version: 'v1' })
+      .mockRejectedValueOnce(new Error('metadata write failed'))
+    const result = await exportMaterialProject({
+      project: project(),
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer,
+      renderer,
+      encodeImage,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error).toContain('metadata.json')
+      expect(result.error).toContain('metadata write failed')
+    }
+    expect(writer.writeFile).toHaveBeenCalledTimes(3)
   })
 })

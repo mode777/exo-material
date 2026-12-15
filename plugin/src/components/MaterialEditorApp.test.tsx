@@ -13,6 +13,12 @@ import type { MaterialProject } from '../graph/types'
 import { MaterialEditorSession, type SessionBridge } from '../session'
 import { MaterialEditorApp } from './MaterialEditorApp'
 
+const exportMocks = vi.hoisted(() => ({
+  create: vi.fn(),
+  dispose: vi.fn(),
+  exportMaterialProject: vi.fn(),
+}))
+
 vi.mock('../webgpu/probe', () => ({
   probeWebGpu: vi.fn(async () => ({
     result: { ok: true, stage: 'done', message: 'WebGPU probe mocked' },
@@ -28,6 +34,14 @@ vi.mock('../webgpu/previewRenderer', () => ({
       dispose: vi.fn(),
     })),
   },
+}))
+
+vi.mock('../webgpu/mapExporter', () => ({
+  WebGpuExportRenderer: { create: exportMocks.create },
+}))
+
+vi.mock('../export/exportMaterial', () => ({
+  exportMaterialProject: exportMocks.exportMaterialProject,
 }))
 
 afterEach(() => cleanup())
@@ -286,5 +300,47 @@ describe('MaterialEditorApp graph editor', () => {
     act(() => bridge.emitDispose('closed'))
     expect(screen.getByText('Editor closed (closed).')).toBeTruthy()
     expect(screen.getByText('Editor closed.')).toBeTruthy()
+  })
+
+  it('runs export from the sidebar without dirtying or changing the project', async () => {
+    const { session } = await renderEditor(makeProject())
+    const initialContent = session.getState().content
+    exportMocks.create.mockReset()
+    exportMocks.dispose.mockReset()
+    exportMocks.exportMaterialProject.mockReset()
+    exportMocks.create.mockResolvedValue({ dispose: exportMocks.dispose })
+    exportMocks.exportMaterialProject.mockResolvedValue({
+      ok: true,
+      folder: '/materials/rock',
+      metadataPath: '/materials/rock/metadata.json',
+      files: [
+        {
+          map: 'baseColor',
+          mapLabel: 'Base Color / Diffuse',
+          path: '/materials/rock/rock_diff_2k.jpg',
+          width: 2048,
+          height: 2048,
+          format: 'jpg',
+          bytes: 10,
+        },
+        {
+          map: 'roughness',
+          mapLabel: 'Roughness',
+          path: '/materials/rock/rock_rough_2k.jpg',
+          width: 2048,
+          height: 2048,
+          format: 'jpg',
+          bytes: 11,
+        },
+      ],
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Export maps' }))
+    expect(
+      await screen.findByText('Exported 2 maps and metadata.json to /materials/rock.'),
+    ).toBeTruthy()
+    expect(exportMocks.dispose).toHaveBeenCalledTimes(1)
+    expect(session.getState().dirty).toBe(false)
+    expect(session.getState().content).toBe(initialContent)
   })
 })

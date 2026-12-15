@@ -50,6 +50,7 @@ beforeEach(() => {
   mocks.exportMaterialProject.mockResolvedValue({
     ok: true,
     folder: '/materials/rock',
+    metadataPath: '/materials/rock/metadata.json',
     files: [
       {
         map: 'baseColor',
@@ -88,7 +89,9 @@ describe('ExportPanel', () => {
     expect(screen.getByText('Target folder: /materials/rock')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Export maps' }))
 
-    expect(await screen.findByText('Exported 2 maps to /materials/rock.')).toBeTruthy()
+    expect(
+      await screen.findByText('Exported 2 maps and metadata.json to /materials/rock.'),
+    ).toBeTruthy()
     expect(mocks.create).toHaveBeenCalledTimes(1)
     expect(mocks.exportMaterialProject).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -39,7 +39,9 @@ export function ExportPanel({ project, projectPath, workspace, writer }: ExportP
       })
       if (result.ok) {
         const count = result.files.length
-        setMessage(`Exported ${count} map${count === 1 ? '' : 's'} to ${result.folder}.`)
+        setMessage(
+          `Exported ${count} map${count === 1 ? '' : 's'} and metadata.json to ${result.folder}.`,
+        )
       } else {
         setError(result.error)
       }

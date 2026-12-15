@@ -12,6 +12,7 @@ import {
   getExportFolderPath,
   getMapExportPath,
 } from './exportPaths'
+import { buildMaterialMetadata, type MetadataMapInput } from './metadata'
 
 export interface ExportWorkspaceWriter {
   ensureDirectory(path: string): Promise<void>
@@ -42,7 +43,7 @@ export interface ExportFileResult {
 }
 
 export type ExportMaterialResult =
-  | { ok: true; folder: string; files: ExportFileResult[] }
+  | { ok: true; folder: string; files: ExportFileResult[]; metadataPath: string }
   | { ok: false; error: string }
 
 export interface ExportMaterialOptions {
@@ -97,6 +98,7 @@ export async function exportMaterialProject(
   }
 
   const files: ExportFileResult[] = []
+  const metadataMaps: MetadataMapInput[] = []
   for (const option of selectedMaps) {
     let rendered: MapPixelRenderResult
     try {
@@ -145,7 +147,24 @@ export async function exportMaterialProject(
       format,
       bytes: encoded.byteLength,
     })
+    metadataMaps.push({ map: option.map, path, bytes: new Uint8Array(encoded) })
   }
 
-  return { ok: true, folder, files }
+  const metadata = buildMaterialMetadata({
+    projectPath,
+    resolution,
+    format,
+    maps: metadataMaps,
+  })
+  const metadataPath = `${folder.replace(/\/+$/, '')}/metadata.json`
+  try {
+    await writer.writeFile(
+      metadataPath,
+      new TextEncoder().encode(`${JSON.stringify(metadata, null, 2)}\n`),
+    )
+  } catch (error) {
+    return { ok: false, error: `Could not write "${metadataPath}": ${errorMessage(error)}` }
+  }
+
+  return { ok: true, folder, files, metadataPath }
 }
