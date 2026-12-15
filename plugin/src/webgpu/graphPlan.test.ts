@@ -187,21 +187,41 @@ describe('buildPreviewPlan', () => {
     if (!wrong.ok) expect(wrong.error).toContain('is not a Map Output node')
   })
 
-  it('reports image and material nodes as unavailable until stage 04', () => {
+  it('accepts image and material source steps', () => {
     const materialGraph = project(
-      [node('mat', 'material'), node('out', 'map-output', { map: 'baseColor' })],
+      [
+        node('mat', 'material', { folder: '/PolyHaven/rock_face_03' }),
+        node('out', 'map-output', { map: 'baseColor' }),
+      ],
       [connect('c1', 'mat', 'diffuse', 'out', 'in')],
     )
-    const material = buildPreviewPlan(materialGraph, 'out')
-    expect(material.ok).toBe(false)
-    if (!material.ok) expect(material.error).toMatch(/not available for preview until stage 04/)
+    const material = expectPlan(buildPreviewPlan(materialGraph, 'out'))
+    expect(material.steps).toHaveLength(1)
+    expect(material.steps[0]).toMatchObject({
+      nodeId: 'mat',
+      nodeType: 'material',
+      portId: 'diffuse',
+      inputs: {},
+      params: { folder: '/PolyHaven/rock_face_03' },
+    })
+    expect(material.outputTextureKey).toBe('mat:diffuse')
 
     const imageGraph = project(
-      [node('img', 'image'), node('out', 'map-output', { map: 'baseColor' })],
+      [
+        node('img', 'image', { path: '/textures/rock.png' }),
+        node('out', 'map-output', { map: 'baseColor' }),
+      ],
       [connect('c1', 'img', 'out', 'out', 'in')],
     )
-    const image = buildPreviewPlan(imageGraph, 'out')
-    expect(image.ok).toBe(false)
-    if (!image.ok) expect(image.error).toMatch(/not available for preview until stage 04/)
+    const image = expectPlan(buildPreviewPlan(imageGraph, 'out'))
+    expect(image.steps).toHaveLength(1)
+    expect(image.steps[0]).toMatchObject({
+      nodeId: 'img',
+      nodeType: 'image',
+      portId: 'out',
+      inputs: {},
+      params: { path: '/textures/rock.png' },
+    })
+    expect(image.outputTextureKey).toBe('img:out')
   })
 })

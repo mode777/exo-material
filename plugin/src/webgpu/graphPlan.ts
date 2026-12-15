@@ -4,6 +4,7 @@ import type { MaterialProject, GraphNode, ParamValues } from '../graph/types'
 import { PREVIEW_NODE_TYPES } from './shaderGen'
 
 export const PREVIEW_SIZE = 256
+export const SOURCE_NODE_TYPES = new Set(['image', 'material'])
 
 export interface PreviewStep {
   nodeId: string
@@ -103,12 +104,7 @@ export function buildPreviewPlan(
     if (!node) return { error: `Node "${nodeId}" does not exist.` }
     const definition = getNodeDefinition(node.type)
     if (!definition) return { error: `Unknown node type "${node.type}".` }
-    if (node.type === 'image' || node.type === 'material') {
-      return {
-        error: `Node "${node.id}" (${definition.label}) is not available for preview until stage 04.`,
-      }
-    }
-    if (!PREVIEW_NODE_TYPES.has(node.type)) {
+    if (!SOURCE_NODE_TYPES.has(node.type) && !PREVIEW_NODE_TYPES.has(node.type)) {
       return { error: `Node "${node.id}" (${definition.label}) is not supported by the preview renderer.` }
     }
     if (!definition.outputs.some((port) => port.id === portId)) {

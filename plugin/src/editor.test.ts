@@ -19,11 +19,18 @@ class FakeBridge implements SessionBridge {
   readonly file = { path: PROJECT, version: 'v1' }
   text = INITIAL
   version = 'v1'
-  readFile = vi.fn(async (path: string) => ({
-    path,
-    version: this.version,
-    text: this.text,
-  }))
+  readFile: SessionBridge['readFile'] = vi.fn(
+    async (path: string, encoding: 'utf8' | 'binary' = 'utf8') => {
+      if (encoding === 'binary') {
+        return {
+          path,
+          version: this.version,
+          bytes: new TextEncoder().encode(this.text).buffer as ArrayBuffer,
+        }
+      }
+      return { path, version: this.version, text: this.text }
+    },
+  ) as unknown as SessionBridge['readFile']
   setDirty = vi.fn<(dirty: boolean) => void>()
   private saveHandlers: Array<
     (request: { id: string }) => SaveContent | Promise<SaveContent>
@@ -226,10 +233,30 @@ describe('MaterialEditorSession', () => {
 
   it('reports a load failure as an error state', async () => {
     const bridge = new FakeBridge()
-    bridge.readFile.mockRejectedValueOnce(new Error('not found'))
+    ;(bridge.readFile as unknown as { mockRejectedValueOnce(error: Error): void }).mockRejectedValueOnce(
+      new Error('not found'),
+    )
     const session = new MaterialEditorSession(bridge)
     await session.start()
     expect(state(session).status).toBe('error')
     expect(state(session).error).toContain('not found')
+  })
+
+  it('forwards workspace text and binary reads', async () => {
+    const { bridge, session } = await startedSession()
+    bridge.text = 'hello image bytes'
+    expect(await session.readTextFile('/PolyHaven/rock_face_03/metadata.json')).toEqual({
+      path: '/PolyHaven/rock_face_03/metadata.json',
+      version: 'v1',
+      text: 'hello image bytes',
+    })
+    expect(bridge.readFile).toHaveBeenLastCalledWith(
+      '/PolyHaven/rock_face_03/metadata.json',
+      'utf8',
+    )
+    const binary = await session.readBinaryFile('/PolyHaven/rock_face_03/diff.jpg')
+    expect(binary.path).toBe('/PolyHaven/rock_face_03/diff.jpg')
+    expect(new TextDecoder().decode(binary.bytes)).toBe('hello image bytes')
+    expect(bridge.readFile).toHaveBeenLastCalledWith('/PolyHaven/rock_face_03/diff.jpg', 'binary')
   })
 })

@@ -35,11 +35,18 @@ class FakeBridge implements SessionBridge {
   readonly file = { path: '/materials/rock.material.json', version: 'v1' }
   text: string
   version = 'v1'
-  readFile = vi.fn(async (path: string) => ({
-    path,
-    version: this.version,
-    text: this.text,
-  }))
+  readFile: SessionBridge['readFile'] = vi.fn(
+    async (path: string, encoding: 'utf8' | 'binary' = 'utf8') => {
+      if (encoding === 'binary') {
+        return {
+          path,
+          version: this.version,
+          bytes: new TextEncoder().encode(this.text).buffer as ArrayBuffer,
+        }
+      }
+      return { path, version: this.version, text: this.text }
+    },
+  ) as unknown as SessionBridge['readFile']
   setDirty = vi.fn<(dirty: boolean) => void>()
   private saveHandlers: Array<(request: { id: string }) => SaveContent | Promise<SaveContent>> = []
   private saveResultListeners: Array<(result: SaveResult) => void> = []

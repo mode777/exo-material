@@ -1,6 +1,7 @@
 import { getNodeDefinition } from '../graph/catalog'
 import type { ParamValues } from '../graph/types'
 import type { PreviewStep } from './graphPlan'
+import type { ImageChannel } from './workspaceSources'
 
 export const PREVIEW_NODE_TYPES = new Set([
   'noise',
@@ -304,6 +305,24 @@ fn fs(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
     default:
       throw new Error(`No fragment shader for preview node type "${step.nodeType}".`)
   }
+}
+
+export function generateSourceShader(channel?: ImageChannel): string {
+  const fragment = channel
+    ? `let color = textureSampleLevel(tex0, samp, uv, 0.0);
+  let v = color.${channel};
+  return vec4<f32>(v, v, v, 1.0);`
+    : 'return textureSampleLevel(tex0, samp, uv, 0.0);'
+  return `@group(0) @binding(0) var samp: sampler;
+@group(0) @binding(1) var tex0: texture_2d<f32>;
+
+${VERTEX_SHADER}
+
+@fragment
+fn fs(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {
+  ${fragment}
+}
+`
 }
 
 export function generateNodeShader(step: PreviewStep): GeneratedNodeShader {

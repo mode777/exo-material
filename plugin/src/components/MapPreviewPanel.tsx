@@ -2,10 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 import type { MaterialProject } from '../graph/types'
 import { PREVIEW_SIZE, getPreviewMapOutputs } from '../webgpu/graphPlan'
 import { WebGpuPreviewRenderer } from '../webgpu/previewRenderer'
+import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
 
 type PreviewStatus = 'initializing' | 'idle' | 'rendering' | 'ready' | 'error'
 
-export function MapPreviewPanel({ project }: { project: MaterialProject }) {
+export function MapPreviewPanel({
+  project,
+  workspace,
+}: {
+  project: MaterialProject
+  workspace: PreviewWorkspaceReader
+}) {
   const options = getPreviewMapOutputs(project)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const activeNodeId = options.some((option) => option.nodeId === selectedNodeId)
@@ -62,7 +69,7 @@ export function MapPreviewPanel({ project }: { project: MaterialProject }) {
     setStatus('rendering')
     setError(null)
     void renderer
-      .renderProject(project, activeNodeId)
+      .renderProject(project, activeNodeId, workspace)
       .then((result) => {
         if (token !== renderToken.current) return
         if (result.ok) {
@@ -78,7 +85,7 @@ export function MapPreviewPanel({ project }: { project: MaterialProject }) {
         setStatus('error')
         setError(renderError instanceof Error ? renderError.message : String(renderError))
       })
-  }, [project, activeNodeId, rendererReady])
+  }, [project, activeNodeId, rendererReady, workspace])
 
   return (
     <section className="map-preview-panel" aria-label="Map preview">

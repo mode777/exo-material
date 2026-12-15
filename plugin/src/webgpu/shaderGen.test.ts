@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { defaultParams, getNodeDefinition } from '../graph/catalog'
 import type { ParamValues } from '../graph/types'
 import type { PreviewStep } from './graphPlan'
-import { PREVIEW_NODE_TYPES, generateNodeShader, packUniforms } from './shaderGen'
+import {
+  PREVIEW_NODE_TYPES,
+  generateNodeShader,
+  generateSourceShader,
+  packUniforms,
+} from './shaderGen'
 
 function step(
   nodeType: string,
@@ -124,6 +129,21 @@ describe('shader generation', () => {
     expect(merge.inputs.map((input) => input.portId)).toEqual(['r', 'g', 'b', 'a'])
     expect(merge.code).toContain('@binding(5) var tex3: texture_2d<f32>;')
     expect(merge.code).toContain('vec4<f32>(r, g, b, a)')
+  })
+
+  it('generates workspace source copy and channel-extract shaders', () => {
+    const copy = generateSourceShader()
+    expect(copy).toContain('@group(0) @binding(0) var samp: sampler;')
+    expect(copy).toContain('@group(0) @binding(1) var tex0: texture_2d<f32>;')
+    expect(copy).toContain('return textureSampleLevel(tex0, samp, uv, 0.0);')
+    expect(copy).toContain('@vertex')
+    expect(copy).toContain('fn vs(')
+
+    for (const channel of ['r', 'g', 'b', 'a'] as const) {
+      const extracted = generateSourceShader(channel)
+      expect(extracted).toContain(`let v = color.${channel};`)
+      expect(extracted).toContain('return vec4<f32>(v, v, v, 1.0);')
+    }
   })
 
   it('rejects unsupported node types and invalid ports', () => {

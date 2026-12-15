@@ -1,6 +1,16 @@
 import type { MaterialProject } from '../graph/types'
 import { buildPreviewPlan, PREVIEW_SIZE, type PreviewPlan, type PreviewStep } from './graphPlan'
-import { generateNodeShader, type GeneratedNodeShader } from './shaderGen'
+import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
+import {
+  imageMimeType,
+  isMaterialOutputPort,
+  joinWorkspacePath,
+  parseMaterialMetadataText,
+  resolveMaterialOutput,
+  type ImageChannel,
+  type PreviewWorkspaceReader,
+  type ResolvedImageSource,
+} from './workspaceSources'
 
 export type PreviewRenderResult = { ok: true } | { ok: false; error: string }
 
@@ -55,7 +65,9 @@ export class WebGpuPreviewRenderer {
   private readonly fallbackTexture: GPUTexture
   private readonly fallbackView: GPUTextureView
   private readonly pipelines = new Map<string, Promise<GPURenderPipeline>>()
+  private readonly sourcePipelines = new Map<string, Promise<GPURenderPipeline>>()
   private textures = new Map<string, TextureResource>()
+  private sourceTextures = new Map<string, TextureResource>()
   private transientBuffers: GPUBuffer[] = []
   private disposed = false
   private queue: Promise<unknown> = Promise.resolve()
@@ -118,7 +130,9 @@ export class WebGpuPreviewRenderer {
       context = canvas.getContext('webgpu') as GPUCanvasContext | null
     } catch (error) {
       device.destroy?.()
-      throw new Error(`Could not create a WebGPU canvas context: ${messageOf(error)}.`, { cause: error })
+      throw new Error(`Could not create a WebGPU canvas context: ${messageOf(error)}.`, {
+        cause: error,
+      })
     }
     if (!context) {
       device.destroy?.()
@@ -135,7 +149,9 @@ export class WebGpuPreviewRenderer {
     } catch (error) {
       context.unconfigure?.()
       device.destroy?.()
-      throw new Error(`WebGPU canvas configuration failed: ${messageOf(error)}.`, { cause: error })
+      throw new Error(`WebGPU canvas configuration failed: ${messageOf(error)}.`, {
+        cause: error,
+      })
     }
 
     try {
@@ -154,12 +170,18 @@ export class WebGpuPreviewRenderer {
     } catch (error) {
       context.unconfigure?.()
       device.destroy?.()
-      throw new Error(`WebGPU blit pipeline creation failed: ${messageOf(error)}.`, { cause: error })
+      throw new Error(`WebGPU blit pipeline creation failed: ${messageOf(error)}.`, {
+        cause: error,
+      })
     }
   }
 
-  renderProject(project: MaterialProject, outputNodeId: string): Promise<PreviewRenderResult> {
-    const run = this.queue.then(() => this.doRender(project, outputNodeId))
+  renderProject(
+    project: MaterialProject,
+    outputNodeId: string,
+    workspace: PreviewWorkspaceReader | null = null,
+  ): Promise<PreviewRenderResult> {
+    const run = this.queue.then(() => this.doRender(project, outputNodeId, workspace))
     this.queue = run.catch(() => undefined)
     return run
   }
@@ -184,45 +206,64 @@ export class WebGpuPreviewRenderer {
       // Ignore cleanup errors after device loss.
     }
     this.pipelines.clear()
+    this.sourcePipelines.clear()
   }
 
   private async doRender(
     project: MaterialProject,
     outputNodeId: string,
+    workspace: PreviewWorkspaceReader | null,
   ): Promise<PreviewRenderResult> {
     if (this.disposed) return { ok: false, error: 'Preview renderer was disposed.' }
     const planResult = buildPreviewPlan(project, outputNodeId, PREVIEW_SIZE)
     if (!planResult.ok) return { ok: false, error: planResult.error }
     try {
-      await this.renderPlan(planResult.plan)
+      await this.renderPlan(planResult.plan, workspace)
       return { ok: true }
     } catch (error) {
       return { ok: false, error: `Preview render failed: ${messageOf(error)}` }
     }
   }
 
-  private async renderPlan(plan: PreviewPlan): Promise<void> {
+  private async renderPlan(
+    plan: PreviewPlan,
+    workspace: PreviewWorkspaceReader | null,
+  ): Promise<void> {
     this.destroyTransient()
     const size = plan.resolution
     const encoder = this.device.createCommandEncoder()
 
     for (const step of plan.steps) {
+      if (step.nodeType === 'image' || step.nodeType === 'material') {
+        const source = await this.resolveStepSource(step, workspace)
+        const sourceTexture = await this.loadSourceTexture(source.path, workspace)
+        const target = this.createOutputTexture(size, step)
+        const pipeline = await this.getSourcePipeline(source.channel)
+        const bindGroup = this.device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: this.sampler },
+            { binding: 1, resource: sourceTexture.view },
+          ],
+        })
+        this.encodeFullscreenPass(encoder, target.view, pipeline, bindGroup)
+        continue
+      }
+
       const shader = generateNodeShader(step)
       const pipeline = await this.getPipeline(step, shader)
-      const texture = this.device.createTexture({
-        size: [size, size, 1],
-        format: 'rgba8unorm',
-        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-      })
-      const resource: TextureResource = { texture, view: texture.createView() }
-      this.textures.set(`${step.nodeId}:${step.portId}`, resource)
+      const target = this.createOutputTexture(size, step)
 
       const uniformBuffer = this.device.createBuffer({
         size: shader.uniforms.byteLength,
         usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       })
       this.transientBuffers.push(uniformBuffer)
-      this.device.queue.writeBuffer(uniformBuffer, 0, shader.uniforms as Float32Array<ArrayBuffer>)
+      this.device.queue.writeBuffer(
+        uniformBuffer,
+        0,
+        shader.uniforms as Float32Array<ArrayBuffer>,
+      )
 
       const entries: GPUBindGroupEntry[] = [{ binding: 0, resource: { buffer: uniformBuffer } }]
       if (shader.inputs.length > 0) {
@@ -239,20 +280,7 @@ export class WebGpuPreviewRenderer {
         layout: pipeline.getBindGroupLayout(0),
         entries,
       })
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view: resource.view,
-            clearValue: { r: 0, g: 0, b: 0, a: 1 },
-            loadOp: 'clear',
-            storeOp: 'store',
-          },
-        ],
-      })
-      pass.setPipeline(pipeline)
-      pass.setBindGroup(0, bindGroup)
-      pass.draw(3)
-      pass.end()
+      this.encodeFullscreenPass(encoder, target.view, pipeline, bindGroup)
     }
 
     const output = this.textures.get(plan.outputTextureKey)
@@ -264,22 +292,134 @@ export class WebGpuPreviewRenderer {
         { binding: 1, resource: output.view },
       ],
     })
-    const canvasView = this.context.getCurrentTexture().createView()
-    const blitPass = encoder.beginRenderPass({
+    this.encodeFullscreenPass(
+      encoder,
+      this.context.getCurrentTexture().createView(),
+      this.blitPipeline,
+      blitBindGroup,
+    )
+    this.device.queue.submit([encoder.finish()])
+  }
+
+  private encodeFullscreenPass(
+    encoder: GPUCommandEncoder,
+    view: GPUTextureView,
+    pipeline: GPURenderPipeline,
+    bindGroup: GPUBindGroup,
+  ): void {
+    const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: canvasView,
+          view,
           clearValue: { r: 0, g: 0, b: 0, a: 1 },
           loadOp: 'clear',
           storeOp: 'store',
         },
       ],
     })
-    blitPass.setPipeline(this.blitPipeline)
-    blitPass.setBindGroup(0, blitBindGroup)
-    blitPass.draw(3)
-    blitPass.end()
-    this.device.queue.submit([encoder.finish()])
+    pass.setPipeline(pipeline)
+    pass.setBindGroup(0, bindGroup)
+    pass.draw(3)
+    pass.end()
+  }
+
+  private createOutputTexture(size: number, step: PreviewStep): TextureResource {
+    const texture = this.device.createTexture({
+      size: [size, size, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    })
+    const resource: TextureResource = { texture, view: texture.createView() }
+    this.textures.set(`${step.nodeId}:${step.portId}`, resource)
+    return resource
+  }
+
+  private async resolveStepSource(
+    step: PreviewStep,
+    workspace: PreviewWorkspaceReader | null,
+  ): Promise<ResolvedImageSource> {
+    if (step.nodeType === 'image') {
+      const path = typeof step.params.path === 'string' ? step.params.path.trim() : ''
+      if (!path) throw new Error(`Image Input node "${step.nodeId}" has an empty image path.`)
+      return { path }
+    }
+    if (step.nodeType === 'material') {
+      if (!workspace) throw new Error('Workspace reader is unavailable for Material Input nodes.')
+      const folder = typeof step.params.folder === 'string' ? step.params.folder.trim() : ''
+      if (!folder) {
+        throw new Error(`Material Input node "${step.nodeId}" has an empty material folder path.`)
+      }
+      const outputPort = step.portId
+      if (!isMaterialOutputPort(outputPort)) {
+        throw new Error(
+          `Material Input node "${step.nodeId}" has an unknown output port "${outputPort}".`,
+        )
+      }
+      const metadataPath = joinWorkspacePath(folder, 'metadata.json')
+      let text: string
+      try {
+        text = (await workspace.readText(metadataPath)).text
+      } catch (error) {
+        throw new Error(`Could not read "${metadataPath}": ${messageOf(error)}`, { cause: error })
+      }
+      const parsed = parseMaterialMetadataText(text)
+      if (!parsed.ok) {
+        throw new Error(`Material Input node "${step.nodeId}": ${parsed.error}`)
+      }
+      const resolved = resolveMaterialOutput(parsed.metadata, folder, outputPort)
+      if (!resolved.ok) {
+        throw new Error(`Material Input node "${step.nodeId}": ${resolved.error}`)
+      }
+      return resolved.source
+    }
+    throw new Error(`Node type "${step.nodeType}" is not a workspace source.`)
+  }
+
+  private async loadSourceTexture(
+    path: string,
+    workspace: PreviewWorkspaceReader | null,
+  ): Promise<TextureResource> {
+    const cached = this.sourceTextures.get(path)
+    if (cached) return cached
+    if (!workspace) throw new Error('Workspace reader is unavailable for image sources.')
+    let bytes: ArrayBuffer
+    try {
+      bytes = (await workspace.readBinary(path)).bytes
+    } catch (error) {
+      throw new Error(`Could not read image "${path}": ${messageOf(error)}`, { cause: error })
+    }
+    const mime = imageMimeType(path)
+    if (!mime) throw new Error(`Unsupported image format for "${path}".`)
+    let bitmap: ImageBitmap
+    try {
+      bitmap = await createImageBitmap(new Blob([bytes], { type: mime }))
+    } catch (error) {
+      throw new Error(`Could not decode image "${path}": ${messageOf(error)}`, { cause: error })
+    }
+    try {
+      const texture = this.device.createTexture({
+        size: [bitmap.width, bitmap.height, 1],
+        format: 'rgba8unorm',
+        usage:
+          GPUTextureUsage.TEXTURE_BINDING |
+          GPUTextureUsage.COPY_DST |
+          GPUTextureUsage.RENDER_ATTACHMENT,
+      })
+      this.device.queue.copyExternalImageToTexture(
+        { source: bitmap },
+        { texture },
+        [bitmap.width, bitmap.height],
+      )
+      const resource: TextureResource = { texture, view: texture.createView() }
+      this.sourceTextures.set(path, resource)
+      return resource
+    } catch (error) {
+      throw new Error(`Could not upload image "${path}" to WebGPU: ${messageOf(error)}`, {
+        cause: error,
+      })
+    } finally {
+      bitmap.close?.()
+    }
   }
 
   private getPipeline(
@@ -304,13 +444,38 @@ export class WebGpuPreviewRenderer {
         })
       } catch (error) {
         this.pipelines.delete(key)
-        throw new Error(
-          `Shader pipeline failed for ${step.nodeType}: ${messageOf(error)}`,
-          { cause: error },
-        )
+        throw new Error(`Shader pipeline failed for ${step.nodeType}: ${messageOf(error)}`, {
+          cause: error,
+        })
       }
     })()
     this.pipelines.set(key, created)
+    return created
+  }
+
+  private getSourcePipeline(channel?: ImageChannel): Promise<GPURenderPipeline> {
+    const key = channel ?? 'copy'
+    const cached = this.sourcePipelines.get(key)
+    if (cached) return cached
+    const created = (async () => {
+      try {
+        const module = this.device.createShaderModule({ code: generateSourceShader(channel) })
+        return await this.device.createRenderPipelineAsync({
+          layout: 'auto',
+          vertex: { module, entryPoint: 'vs' },
+          fragment: {
+            module,
+            entryPoint: 'fs',
+            targets: [{ format: 'rgba8unorm' }],
+          },
+          primitive: { topology: 'triangle-list' },
+        })
+      } catch (error) {
+        this.sourcePipelines.delete(key)
+        throw new Error(`Source shader pipeline failed: ${messageOf(error)}`, { cause: error })
+      }
+    })()
+    this.sourcePipelines.set(key, created)
     return created
   }
 
@@ -323,6 +488,14 @@ export class WebGpuPreviewRenderer {
       }
     }
     this.textures = new Map()
+    for (const resource of this.sourceTextures.values()) {
+      try {
+        resource.texture.destroy()
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+    this.sourceTextures = new Map()
     for (const buffer of this.transientBuffers) {
       try {
         buffer.destroy()

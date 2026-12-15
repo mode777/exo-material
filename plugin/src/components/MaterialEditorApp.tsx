@@ -8,6 +8,7 @@ import {
 } from '../graph/project'
 import type { MaterialProject } from '../graph/types'
 import type { MaterialEditorSession, SessionState } from '../session'
+import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
 import { ExportSettingsPanel } from './ExportSettingsPanel'
 import { GraphEditor } from './GraphEditor'
 import { MapPreviewPanel } from './MapPreviewPanel'
@@ -74,6 +75,14 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
     [project],
   )
 
+  const workspace = useMemo<PreviewWorkspaceReader>(
+    () => ({
+      readText: (path) => session.readTextFile(path),
+      readBinary: (path) => session.readBinaryFile(path),
+    }),
+    [session],
+  )
+
   const updateProject = (next: MaterialProject) => {
     const text = serializeProject(next)
     lastSerialized.current = text
@@ -122,7 +131,7 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
             onSelectNode={setSelectedNodeId}
           />
           <aside className="editor-sidebar">
-            <MapPreviewPanel project={project} />
+            <MapPreviewPanel project={project} workspace={workspace} />
             <ValidationPanel issues={validationIssues} />
             <section className="connections-panel" aria-label="Connections">
               <h2>Connections</h2>

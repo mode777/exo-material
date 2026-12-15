@@ -14,6 +14,15 @@ vi.mock('../webgpu/previewRenderer', () => ({
   WebGpuPreviewRenderer: { create: mocks.create },
 }))
 
+const workspace = {
+  readText: vi.fn(async (path: string) => ({ path, version: 'v1', text: '{}' })),
+  readBinary: vi.fn(async (path: string) => ({
+    path,
+    version: 'v1',
+    bytes: new ArrayBuffer(0),
+  })),
+}
+
 beforeEach(() => {
   mocks.create.mockReset()
   mocks.renderProject.mockReset()
@@ -46,11 +55,11 @@ function makeProject(): MaterialProject {
 describe('MapPreviewPanel', () => {
   it('creates a renderer and renders the first map output', async () => {
     const project = makeProject()
-    render(<MapPreviewPanel project={project} />)
+    render(<MapPreviewPanel project={project} workspace={workspace} />)
 
     expect(screen.getByLabelText('Selected map preview')).toBeTruthy()
     expect(screen.getByLabelText('Preview map')).toHaveProperty('value', 'out1')
-    await waitFor(() => expect(mocks.renderProject).toHaveBeenCalledWith(project, 'out1'))
+    await waitFor(() => expect(mocks.renderProject).toHaveBeenCalledWith(project, 'out1', workspace))
     const optionValues = [...screen.getByLabelText('Preview map').querySelectorAll('option')].map(
       (option) => option.value,
     )
@@ -59,36 +68,36 @@ describe('MapPreviewPanel', () => {
 
   it('switches selected map and re-renders when the project changes', async () => {
     const project = makeProject()
-    const view = render(<MapPreviewPanel project={project} />)
+    const view = render(<MapPreviewPanel project={project} workspace={workspace} />)
     await waitFor(() => expect(mocks.renderProject).toHaveBeenCalledTimes(1))
 
     fireEvent.change(screen.getByLabelText('Preview map'), { target: { value: 'out2' } })
     await waitFor(() =>
-      expect(mocks.renderProject).toHaveBeenLastCalledWith(project, 'out2'),
+      expect(mocks.renderProject).toHaveBeenLastCalledWith(project, 'out2', workspace),
     )
 
     const updated = makeProject()
     updated.nodes[0].params.angle = 90
-    view.rerender(<MapPreviewPanel project={updated} />)
+    view.rerender(<MapPreviewPanel project={updated} workspace={workspace} />)
     await waitFor(() =>
-      expect(mocks.renderProject).toHaveBeenLastCalledWith(updated, 'out2'),
+      expect(mocks.renderProject).toHaveBeenLastCalledWith(updated, 'out2', workspace),
     )
   })
 
   it('shows renderer validation/render errors and disposes on unmount', async () => {
     mocks.renderProject.mockResolvedValue({
       ok: false,
-      error: 'Graph validation failed: missing output',
+      error: 'Could not read "/PolyHaven/rock_face_03/metadata.json": not found',
     })
-    const view = render(<MapPreviewPanel project={makeProject()} />)
-    expect((await screen.findByRole('alert')).textContent).toContain('missing output')
+    const view = render(<MapPreviewPanel project={makeProject()} workspace={workspace} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('metadata.json')
     view.unmount()
     expect(mocks.dispose).toHaveBeenCalledTimes(1)
   })
 
   it('shows initialization failures with no fallback message', async () => {
     mocks.create.mockRejectedValueOnce(new Error('WebGPU is not available. No fallback.'))
-    render(<MapPreviewPanel project={makeProject()} />)
+    render(<MapPreviewPanel project={makeProject()} workspace={workspace} />)
     expect((await screen.findByRole('alert')).textContent).toMatch(/No fallback/)
   })
 
@@ -96,7 +105,7 @@ describe('MapPreviewPanel', () => {
     const project = makeProject()
     project.nodes = project.nodes.filter((node) => node.type !== 'map-output')
     project.connections = []
-    render(<MapPreviewPanel project={project} />)
+    render(<MapPreviewPanel project={project} workspace={workspace} />)
     expect(screen.getByText('Add a Map Output node to preview a map.')).toBeTruthy()
     await waitFor(() => {
       expect(screen.queryByLabelText('Preview map')).toBeNull()

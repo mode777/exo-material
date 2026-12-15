@@ -24,6 +24,10 @@ export interface SessionBridge {
     path: string,
     encoding: 'utf8',
   ): Promise<{ path: string; version: string; text: string }>
+  readFile(
+    path: string,
+    encoding: 'binary',
+  ): Promise<{ path: string; version: string; bytes: ArrayBuffer }>
   setDirty(dirty: boolean): void
   onSaveRequest(handler: (request: { id: string }) => SaveContent | Promise<SaveContent>): () => void
   onSaveResult(listener: (result: SaveResult) => void): () => void
@@ -65,6 +69,16 @@ export class MaterialEditorSession {
     return () => {
       this.listeners.delete(listener)
     }
+  }
+
+  async readTextFile(path: string): Promise<{ path: string; version: string; text: string }> {
+    return this.bridge.readFile(path, 'utf8')
+  }
+
+  async readBinaryFile(
+    path: string,
+  ): Promise<{ path: string; version: string; bytes: ArrayBuffer }> {
+    return this.bridge.readFile(path, 'binary')
   }
 
   async start(): Promise<void> {
