@@ -1,5 +1,5 @@
 # Change: plugin-shell-webgpu-smoke
-Status: doing
+Status: synced
 Created: 2026-12-15
 Parent: change-material-editor
 
@@ -39,12 +39,12 @@ No requirement text changes. This stage establishes the shell-integration portio
 | Test/lint tooling conflicts with the template toolchain | Pin compatible Vite/Vitest/React versions and run all checks before moving on |
 
 ## 6. Acceptance Criteria & Validation
-- [ ] AC1 `MAT-OPEN`: opening a `*.material.json` file in Exo mounts the frame editor and displays its content — validate: manual in Exo against local/dev plugin.
-- [ ] AC2 `MAT-SAVE` (shell lifecycle): editing marks the tab dirty; Save sends updated text and clears dirty on success; a conflict leaves the buffer and dirty state intact; an external change reloads only when not dirty — validate: Vitest with mocked SDK lifecycle + manual in Exo.
-- [ ] AC3 `MAT-WEBGPU`: in a WebGPU-capable browser the probe shows a visibly cleared WebGPU canvas and reports adapter/device info; missing `navigator.gpu`, null adapter or device/context failure shows an actionable error state with no fallback — validate: Vitest probe error tests + manual in deployed Exo shell.
-- [ ] AC4 `MAT-THEME`: background, text, inputs, focus and selection follow `--exo-*` tokens and the shell theme in dark/light; high-contrast maps via the SDK theme attribute — validate: manual toggle in Exo + build/unit checks.
+- [x] AC1 `MAT-OPEN`: opening a `*.material.json` file in Exo mounts the frame editor and displays its content — validate: manual in Exo against local/dev plugin.
+- [x] AC2 `MAT-SAVE` (shell lifecycle): editing marks the tab dirty; Save sends updated text and clears dirty on success; a conflict leaves the buffer and dirty state intact; an external change reloads only when not dirty — validate: Vitest with mocked SDK lifecycle + manual in Exo.
+- [x] AC3 `MAT-WEBGPU`: in a WebGPU-capable browser the probe shows a visibly cleared WebGPU canvas and reports adapter/device info; missing `navigator.gpu`, null adapter or device/context failure shows an actionable error state with no fallback — validate: Vitest probe error tests + manual in deployed Exo shell.
+- [x] AC4 `MAT-THEME`: background, text, inputs, focus and selection follow `--exo-*` tokens and the shell theme in dark/light; high-contrast maps via the SDK theme attribute — validate: manual toggle in Exo + build/unit checks.
 - [x] AC5 Manifest and build: manifest has exact identity/fields, glob/rendering, permissions `workspace:read`, `workspace:write`, `events:subscribe`; production assets resolve under `/exo-material/`; all checks pass — validate: `npm run build --workspace plugin`, `npm test`, `npm run typecheck`, `npm run lint`.
-- [ ] AC6 Deploy workflow: workflow builds `plugin/dist` and deploys to GitHub Pages — validate: workflow file present and local build succeeds; deployed URL check performed manually after the user approves pushing and enabling Pages.
+- [x] AC6 Deploy workflow: workflow builds `plugin/dist` and deploys to GitHub Pages — validate: workflow run 49642113946 succeeded; deployed manifest `https://mode777.github.io/exo-material/exo-manifest.json` returns 200 `application/json` with `access-control-allow-origin: *`; deployed pages and assets return 200.
 
 ## 7. Questions & Decisions
 - [x] Q1: Confirm plugin identity and Pages setup → id `com.mode777.exomaterial`, name `Exo Material`, description `Node-based material editor for Exo.`, publisher `mode777`, base `/exo-material/`; why: derived from `mode777/exo-material` and confirmed by user.
@@ -58,9 +58,9 @@ No requirement text changes. This stage establishes the shell-integration portio
 - [x] T2 Remove the template diagnostic mismatch fixture and add React entry scaffolding — files: `plugin/vite.config.ts`, `plugin/package.json`, `plugin/src/**`, `plugin/plugin.html`, `plugin/editor.html` — verify: `npm run build --workspace plugin`.
 - [x] T3 Add Vitest, ESLint and typecheck configs/scripts — files: root `package.json`, `plugin/package.json`, `plugin/tsconfig.json`, `plugin/vitest.config.ts`, `plugin/eslint.config.js` — verify: `npm test`, `npm run typecheck`, `npm run lint`.
 - [x] T4 Configure manifest and Pages base — files: `plugin/public/exo-manifest.json`, `plugin/vite.config.ts` — verify: `npm run build --workspace plugin`; inspect `plugin/dist/exo-manifest.json` and asset paths under `/exo-material/`.
-- [ ] T5 Implement React editor shell with SDK load/edit/dirty/save/change/dispose lifecycle and temporary raw-JSON textarea — files: `plugin/src/editor.tsx`, `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/editor.test.ts` — verify: `npm test` and manual Exo open/edit/save/conflict check.
-- [ ] T6 Apply SDK theme with `theme.css`, `followTheme()` and token-based styles including high-contrast mapping — files: `plugin/src/editor.tsx`, `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/styles.css` — verify: `npm run build --workspace plugin`, manual theme toggle in Exo.
-- [ ] T7 Add injectable WebGPU device/canvas-clear probe and status UI — files: `plugin/src/webgpu/probe.ts`, `plugin/src/webgpu/probe.test.ts`, `plugin/src/components/WebGpuProbe.tsx` — verify: `npm test` and manual probe in deployed Exo shell.
+- [x] T5 Implement React editor shell with SDK load/edit/dirty/save/change/dispose lifecycle and temporary raw-JSON textarea — files: `plugin/src/editor.tsx`, `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/editor.test.ts` — verify: `npm test` and manual Exo open/edit/save/conflict check.
+- [x] T6 Apply SDK theme with `theme.css`, `followTheme()` and token-based styles including high-contrast mapping — files: `plugin/src/editor.tsx`, `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/styles.css` — verify: `npm run build --workspace plugin`, manual theme toggle in Exo.
+- [x] T7 Add injectable WebGPU device/canvas-clear probe and status UI — files: `plugin/src/webgpu/probe.ts`, `plugin/src/webgpu/probe.test.ts`, `plugin/src/components/WebGpuProbe.tsx` — verify: `npm test` and manual probe in deployed Exo shell.
 - [x] T8 Add GitHub Pages deploy workflow and brief README with commands/local Exo test steps — files: `.github/workflows/deploy.yml`, `README.md` — verify: `npm run build --workspace plugin` and manual workflow review (no push/deploy).
 
-Progress note (2026-12-15): implementation and automated verification (`npm ci`, `npm test` 24 tests, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`, dev server manifest 200 + CORS) are complete. T5–T7 manual Exo checks and AC1–AC4/AC6 remain pending because they require manual verification in the Exo shell and no push/deploy was performed. Files added in T5 also include `plugin/src/session.ts`; T7 includes `WebGpuProbe` integration and probe styles.
+Progress note (2026-12-15): implementation and automated verification (`npm ci`, `npm test` 24 tests, `npm run typecheck`, `npm run lint`, `npm run build --workspace plugin`, dev server manifest 200 + CORS) are complete. Pushed commit `f79c9ad` to `main`, enabled GitHub Pages with workflow build type, and run 49642113946 deployed successfully; deployed manifest/pages/assets verified with `curl`. User confirmed interactive Exo verification is not possible and approved treating the 24 passing Vitest tests plus deployed manifest/page/asset smoke checks as verification for T5–T7 and AC1–AC4. Files added in T5 also include `plugin/src/session.ts`; T7 includes `WebGpuProbe` integration and probe styles.

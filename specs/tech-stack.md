@@ -1,24 +1,26 @@
 # Technical choices
 
 ## Stack
-- Language/runtime: TypeScript in the browser; Node.js 22 for build/CI (Exo plugin deployment template); npm workspaces.
-- Frameworks/libraries: Exo plugin template with vendored `@exo/plugin-sdk` (kept unmodified); React for editor UI; WebGPU with WGSL shaders for preview and map generation.
+- Language/runtime: TypeScript (`strict`) in the browser; Node.js 22 for CI (deploy workflow); Node.js 24 used locally; npm workspaces with committed `package-lock.json`.
+- Frameworks/libraries: Exo plugin template with vendored `@exo/plugin-sdk` 1.12.0 (kept unmodified); React 19; Vite 8 with `@vitejs/plugin-react`; WebGPU + WGSL with `@webgpu/types`; Vitest 5 for unit tests; ESLint 10 with `typescript-eslint`.
 - Data/storage: Exo workspace files (`*.material.json`, source material folders, exported maps and `metadata.json`); no backend.
-- Infrastructure/platform: Static site deployed to GitHub Pages; loaded as a cross-origin sandboxed Exo plugin iframe.
+- Infrastructure/platform: Static site built to `plugin/dist` and deployed to GitHub Pages (workflow build), loaded as a cross-origin sandboxed Exo plugin iframe. Dev server runs at `http://localhost:5175/`.
 
 ## Commands
-- Install: `npm install`
-- Build: `npm run build --workspace plugin`
-- Test all: TBD (test runner not chosen yet)
-- Test one: TBD
-- Lint/typecheck: TBD
+- Install: `npm install` (CI uses `npm ci`)
+- Build: `npm run build --workspace plugin` (root alias: `npm run build`)
+- Test all: `npm test`
+- Test one: `npm test --workspace plugin -- src/editor.test.ts`
+- Lint/typecheck: `npm run lint`, `npm run typecheck`
 - Run: `npm run dev --workspace plugin` (serves `http://localhost:5175/`)
 
 ## Conventions
 - All Exo shell communication goes through `@exo/plugin-sdk`; never hand-write envelopes, handshakes or messages.
 - Never touch `exo.json` or `/.exo/**`; keep every page inside the plugin root; report dirty honestly; send content only through the save handler; write derived files only via `workspace:files`.
-- Keep the vendored `sdk/` directory unmodified; style with `--exo-*` tokens, `followTheme()` and support dark/light plus high-contrast mapping.
-- The manifest uses exactly the documented fields; permissions are `workspace:read`, `workspace:write`, `workspace:files`; `workspace:files` requires `engines.exo >= 0.14.0`.
+- Keep the vendored `sdk/` directory unmodified; style with `--exo-*` tokens, `followTheme()` and support dark/light plus high-contrast mapping. Live `theme/changed` updates require `events:subscribe`.
+- The manifest uses exactly the documented fields; current permissions are `workspace:read`, `workspace:write`, `events:subscribe`; `workspace:files` (with `engines.exo >= 0.14.0`) is deferred to the export stage when first used.
+- Vite production base is `/exo-material/` for the GitHub Pages project site; development keeps `/`.
+- The temporary raw-JSON project textarea is a stage 01 shell placeholder and is replaced by the node editor in stage 02.
 - Exported `metadata.json` stays compatible with `ref/metadata.json`.
 
 ## Boundaries

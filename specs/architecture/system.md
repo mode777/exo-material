@@ -12,23 +12,24 @@
 ## Constraints
 - WebGPU only — no WebGL or other fallback; environments without WebGPU show an actionable unsupported state (decision 2026-12-15).
 - Runs as an untrusted cross-origin static plugin in a sandboxed iframe; no parent DOM access, no hand-written protocol, content leaves only through the save handler, derived workspace writes require `workspace:files`.
-- Manifest permissions: `workspace:read`, `workspace:write`, `workspace:files`; `engines.exo >= 0.14.0`.
+- Manifest permissions: `workspace:read`, `workspace:write`, `events:subscribe`; `workspace:files` and `engines.exo >= 0.14.0` are deferred to the export stage when first used.
 - Material Input nodes load a workspace material folder containing `metadata.json` and map images.
 - Exported metadata matches the reference structure in `ref/metadata.json`; maps are square 1k/2k/4k in PNG or JPG.
-- UI follows the shell theme (dark, light, high-contrast mapping) via SDK tokens.
+- UI follows the shell theme (dark, light, high-contrast mapping) via SDK tokens; live theme events require `events:subscribe`.
 
 ## Building blocks
 | Module | Responsibility | Depends on | Code / spec |
 |---|---|---|---|
-| Exo plugin integration | Manifest, controller/editor pages, registration, save/dirty lifecycle, theme and workspace adapters | `@exo/plugin-sdk` | `TBD` / `module-exo-plugin.md` |
+| Exo plugin integration | Manifest, controller/editor pages, registration, SDK save/dirty lifecycle, theme following | `@exo/plugin-sdk` | `plugin/public/exo-manifest.json`, `plugin/src/controller.ts`, `plugin/src/editor.tsx`, `plugin/src/session.ts` / `module-exo-plugin.md` |
+| Editor UI | React editor shell, document/status surface, temporary raw-JSON project textarea, theme-token styling | Exo plugin integration, WebGPU probe | `plugin/src/components/MaterialEditorApp.tsx`, `plugin/src/styles.css` |
 | Node graph | Graph model, node catalog, validation, serialization, Material Input resolution | Exo workspace reads | `TBD` / `module-node-graph.md` |
-| WebGPU renderer | Compile/evaluate graph on GPU, 2D map previews, PBR sphere preview, full-resolution map render | Node graph, WebGPU | `TBD` / `module-webgpu-renderer.md` |
+| WebGPU renderer | Compile/evaluate graph on GPU and render previews/exports; currently an adapter/device/canvas-clear probe only | Node graph, WebGPU | `plugin/src/webgpu/probe.ts`, `plugin/src/components/WebGpuProbe.tsx` / `module-webgpu-renderer.md` |
 | Exporter | Encode PNG/JPG maps, write sibling export folder, generate `metadata.json` | WebGPU renderer, node graph, `workspace:files` | `TBD` / `module-exporter.md` |
-| Editor UI | Node editor surface, right-side preview panel, export controls, theme-styled layout | Node graph, renderer, exporter | `TBD` |
 
 ## Other concerns
-- Risk: WebGPU availability inside the deployed cross-origin sandboxed Exo iframe must be verified early; if unavailable, show a clear unsupported state rather than silently falling back.
-- Material state is persisted only through the Exo save handler; exports use `workspace:files` and must not open tabs or mark the material document dirty.
+- Risk: WebGPU availability inside the deployed cross-origin sandboxed Exo iframe is probed at runtime; the probe reports an actionable unsupported/error state with no fallback. The deployed shell path is verified; interactive runtime observation in Exo remains unverified because manual Exo access was unavailable.
+- Material state is persisted only through the Exo save handler; a dirty buffer is preserved on external conflict/change; save success only clears dirty when no newer edit arrived in flight.
+- Exports will use `workspace:files` without opening tabs or marking the material document dirty.
 - Preview resolution should be lower than export resolution to keep interaction responsive; exact limits are TBD.
 
 ## Decisions
@@ -37,3 +38,5 @@
 | 2026-12-15 | WebGPU-only renderer | User selected WebGPU only for GPU rendering | WebGL2-first, WebGPU-only fallback variants | active |
 | 2026-12-15 | `*.material.json` projects + sibling export folder | Fits Exo file editor save path and derived-file permission | Editor-only downloads, plugin-managed library | active |
 | 2026-12-15 | Export metadata matches `ref/metadata.json` | Compatibility with Poly Haven-style metadata consumers | Own minimal schema, both formats | active |
+| 2026-12-15 | Add `events:subscribe` to stage 01 manifest permissions | Required for live `theme/changed` updates through `followTheme()` | Initial theme only | active |
+| 2026-12-15 | Use React 19, Vite 8, Vitest, ESLint + `tsc --noEmit` | Verified toolchain and template compatibility | Deferring checks, vanilla DOM UI | active |
