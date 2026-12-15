@@ -6,9 +6,11 @@ import {
   serializeProject,
   updateExportSettings,
 } from '../graph/project'
+import type { ExportWorkspaceWriter } from '../export/exportMaterial'
 import type { MaterialProject } from '../graph/types'
 import type { MaterialEditorSession, SessionState } from '../session'
 import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
+import { ExportPanel } from './ExportPanel'
 import { ExportSettingsPanel } from './ExportSettingsPanel'
 import { GraphEditor } from './GraphEditor'
 import { MapPreviewPanel } from './MapPreviewPanel'
@@ -80,6 +82,14 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
     () => ({
       readText: (path) => session.readTextFile(path),
       readBinary: (path) => session.readBinaryFile(path),
+    }),
+    [session],
+  )
+
+  const exportWriter = useMemo<ExportWorkspaceWriter>(
+    () => ({
+      ensureDirectory: (path) => session.ensureWorkspaceDirectory(path),
+      writeFile: (path, content) => session.writeWorkspaceFile(path, content),
     }),
     [session],
   )
@@ -162,6 +172,12 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
             <ExportSettingsPanel
               settings={project.exportSettings}
               onChange={(patch) => updateProject(updateExportSettings(project, patch))}
+            />
+            <ExportPanel
+              project={project}
+              projectPath={state.path}
+              workspace={workspace}
+              writer={exportWriter}
             />
             <WebGpuProbe />
           </aside>

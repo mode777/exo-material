@@ -28,6 +28,13 @@ export interface SessionBridge {
     path: string,
     encoding: 'binary',
   ): Promise<{ path: string; version: string; bytes: ArrayBuffer }>
+  readonly capabilities?: { workspaceFiles?: boolean }
+  mkdir?(path: string, options?: { recursive?: boolean }): Promise<{ path: string }>
+  writeFile?(
+    path: string,
+    content: string | ArrayBuffer | ArrayBufferView,
+    options?: { create?: boolean; replace?: boolean; expectedVersion?: string },
+  ): Promise<{ path: string; version: string }>
   setDirty(dirty: boolean): void
   onSaveRequest(handler: (request: { id: string }) => SaveContent | Promise<SaveContent>): () => void
   onSaveResult(listener: (result: SaveResult) => void): () => void
@@ -79,6 +86,33 @@ export class MaterialEditorSession {
     path: string,
   ): Promise<{ path: string; version: string; bytes: ArrayBuffer }> {
     return this.bridge.readFile(path, 'binary')
+  }
+
+  async ensureWorkspaceDirectory(path: string): Promise<void> {
+    if (this.bridge.capabilities?.workspaceFiles === false) {
+      throw new Error(
+        'This Exo shell does not support workspace file operations. Update Exo or use a compatible shell.',
+      )
+    }
+    if (!this.bridge.mkdir) {
+      throw new Error('Workspace file operations are not available in this session.')
+    }
+    await this.bridge.mkdir(path, { recursive: true })
+  }
+
+  async writeWorkspaceFile(
+    path: string,
+    content: ArrayBuffer | Uint8Array,
+  ): Promise<{ path: string; version: string }> {
+    if (this.bridge.capabilities?.workspaceFiles === false) {
+      throw new Error(
+        'This Exo shell does not support workspace file operations. Update Exo or use a compatible shell.',
+      )
+    }
+    if (!this.bridge.writeFile) {
+      throw new Error('Workspace file operations are not available in this session.')
+    }
+    return this.bridge.writeFile(path, content)
   }
 
   async start(): Promise<void> {

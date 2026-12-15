@@ -19,6 +19,9 @@ class FakeBridge implements SessionBridge {
   readonly file = { path: PROJECT, version: 'v1' }
   text = INITIAL
   version = 'v1'
+  capabilities = { workspaceFiles: true }
+  mkdir = vi.fn(async (path: string) => ({ path }))
+  writeFile = vi.fn(async (path: string) => ({ path, version: 'v2' }))
   readFile: SessionBridge['readFile'] = vi.fn(
     async (path: string, encoding: 'utf8' | 'binary' = 'utf8') => {
       if (encoding === 'binary') {
@@ -258,5 +261,28 @@ describe('MaterialEditorSession', () => {
     expect(binary.path).toBe('/PolyHaven/rock_face_03/diff.jpg')
     expect(new TextDecoder().decode(binary.bytes)).toBe('hello image bytes')
     expect(bridge.readFile).toHaveBeenLastCalledWith('/PolyHaven/rock_face_03/diff.jpg', 'binary')
+  })
+
+  it('creates workspace directories and writes exported bytes', async () => {
+    const { bridge, session } = await startedSession()
+    await session.ensureWorkspaceDirectory('/materials/rock')
+    expect(bridge.mkdir).toHaveBeenCalledWith('/materials/rock', { recursive: true })
+    const bytes = new Uint8Array([1, 2, 3, 4])
+    expect(await session.writeWorkspaceFile('/materials/rock/rock_diff_2k.png', bytes)).toEqual({
+      path: '/materials/rock/rock_diff_2k.png',
+      version: 'v2',
+    })
+    expect(bridge.writeFile).toHaveBeenCalledWith('/materials/rock/rock_diff_2k.png', bytes)
+  })
+
+  it('rejects workspace writes when the shell lacks workspace file support', async () => {
+    const { bridge, session } = await startedSession()
+    bridge.capabilities.workspaceFiles = false
+    await expect(session.ensureWorkspaceDirectory('/materials/rock')).rejects.toThrow(
+      /does not support workspace file operations/,
+    )
+    await expect(
+      session.writeWorkspaceFile('/materials/rock/rock_diff_2k.png', new Uint8Array([1])),
+    ).rejects.toThrow(/does not support workspace file operations/)
   })
 })

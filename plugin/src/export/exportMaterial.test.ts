@@ -1,0 +1,228 @@
+import { describe, expect, it, vi } from 'vitest'
+import { defaultParams, getNodeDefinition } from '../graph/catalog'
+import type { GraphConnection, GraphNode, MaterialProject, ParamValues } from '../graph/types'
+import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
+import {
+  exportMaterialProject,
+  type MapPixelRenderResult,
+  type MapPixelRenderer,
+} from './exportMaterial'
+
+function node(id: string, type: string, params: Partial<ParamValues> = {}): GraphNode {
+  const definition = getNodeDefinition(type)
+  if (!definition) throw new Error(`Unknown test node type ${type}`)
+  const merged = defaultParams(definition)
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) merged[key] = value
+  }
+  return { id, type, x: 0, y: 0, params: merged }
+}
+
+function connect(
+  id: string,
+  fromNode: string,
+  fromPort: string,
+  toNode: string,
+  toPort: string,
+): GraphConnection {
+  return { id, from: { nodeId: fromNode, portId: fromPort }, to: { nodeId: toNode, portId: toPort } }
+}
+
+function project(
+  resolution: '1k' | '2k' | '4k' = '2k',
+  format: 'png' | 'jpg' = 'jpg',
+): MaterialProject {
+  return {
+    schemaVersion: 1,
+    nodes: [
+      node('outRough', 'map-output', { map: 'roughness' }),
+      node('outBase', 'map-output', { map: 'baseColor' }),
+      node('grad', 'gradient'),
+      node('ramp', 'color-ramp'),
+    ],
+    connections: [
+      connect('c1', 'grad', 'out', 'ramp', 'in'),
+      connect('c2', 'ramp', 'out', 'outBase', 'in'),
+      connect('c3', 'grad', 'out', 'outRough', 'in'),
+    ],
+    exportSettings: { resolution, format, jpgQuality: 0.75 },
+  }
+}
+
+const workspace: PreviewWorkspaceReader = {
+  readText: vi.fn(async (path: string) => ({ path, version: 'v1', text: '{}' })),
+  readBinary: vi.fn(async (path: string) => ({
+    path,
+    version: 'v1',
+    bytes: new ArrayBuffer(0),
+  })),
+}
+
+function setup() {
+  const renderMapPixels = vi.fn(
+    async (_p: MaterialProject, _id: string, size: number): Promise<MapPixelRenderResult> => ({
+      ok: true,
+      width: size,
+      height: size,
+      pixels: new Uint8ClampedArray(4),
+    }),
+  )
+  const renderer: MapPixelRenderer = { renderMapPixels }
+  const encodeImage = vi.fn(async (...args: unknown[]) => {
+    void args
+    return new Uint8Array([1, 2, 3]).buffer as ArrayBuffer
+  })
+  const writer = {
+    ensureDirectory: vi.fn(async () => undefined),
+    writeFile: vi.fn(async (path: string) => ({ path, version: 'v1' })),
+  }
+  return { renderer, renderMapPixels, encodeImage, writer }
+}
+
+describe('exportMaterialProject', () => {
+  it('renders, encodes and writes every configured map in PBR order', async () => {
+    const { renderer, renderMapPixels, encodeImage, writer } = setup()
+    const result = await exportMaterialProject({
+      project: project('2k', 'jpg'),
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer,
+      renderer,
+      encodeImage,
+    })
+    expect(result).toMatchObject({
+      ok: true,
+      folder: '/materials/rock',
+      files: [
+        {
+          map: 'baseColor',
+          path: '/materials/rock/rock_diff_2k.jpg',
+          width: 2048,
+          height: 2048,
+          format: 'jpg',
+          bytes: 3,
+        },
+        {
+          map: 'roughness',
+          path: '/materials/rock/rock_rough_2k.jpg',
+          width: 2048,
+          height: 2048,
+          format: 'jpg',
+          bytes: 3,
+        },
+      ],
+    })
+    expect(writer.ensureDirectory).toHaveBeenCalledWith('/materials/rock')
+    expect(renderMapPixels.mock.calls.map((call) => [call[1], call[2]])).toEqual([
+      ['outBase', 2048],
+      ['outRough', 2048],
+    ])
+    expect(encodeImage).toHaveBeenCalledTimes(2)
+    expect(encodeImage.mock.calls[0].slice(1)).toEqual([
+      2048,
+      2048,
+      'jpg',
+      0.75,
+    ])
+    expect(writer.writeFile).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses 4k pixels and png extension when configured', async () => {
+    const { renderer, renderMapPixels, encodeImage, writer } = setup()
+    const result = await exportMaterialProject({
+      project: project('4k', 'png'),
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer,
+      renderer,
+      encodeImage,
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.files[0].path).toBe('/materials/rock/rock_diff_4k.png')
+    expect(renderMapPixels.mock.calls[0][2]).toBe(4096)
+    expect(encodeImage.mock.calls[0][3]).toBe('png')
+  })
+
+  it('blocks export on validation errors without rendering or writing', async () => {
+    const { renderer, renderMapPixels, encodeImage, writer } = setup()
+    const invalid = project()
+    invalid.connections = []
+    const result = await exportMaterialProject({
+      project: invalid,
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer,
+      renderer,
+      encodeImage,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toMatch(/^Export blocked:/)
+    expect(writer.ensureDirectory).not.toHaveBeenCalled()
+    expect(renderMapPixels).not.toHaveBeenCalled()
+    expect(writer.writeFile).not.toHaveBeenCalled()
+  })
+
+  it('surfaces render and encode errors with the map label', async () => {
+    const { renderer, renderMapPixels, encodeImage, writer } = setup()
+    renderMapPixels.mockResolvedValueOnce({
+      ok: false,
+      error: 'source missing',
+    })
+    const renderError = await exportMaterialProject({
+      project: project(),
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer,
+      renderer,
+      encodeImage,
+    })
+    expect(renderError.ok).toBe(false)
+    if (!renderError.ok) {
+      expect(renderError.error).toContain('Base Color / Diffuse')
+      expect(renderError.error).toContain('source missing')
+    }
+    expect(writer.writeFile).not.toHaveBeenCalled()
+
+    const setup2 = setup()
+    setup2.encodeImage.mockRejectedValueOnce(new Error('encode boom'))
+    const encodeError = await exportMaterialProject({
+      project: project(),
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer: setup2.writer,
+      renderer: setup2.renderer,
+      encodeImage: setup2.encodeImage,
+    })
+    expect(encodeError.ok).toBe(false)
+    if (!encodeError.ok) expect(encodeError.error).toContain('encode boom')
+    expect(setup2.writer.writeFile).not.toHaveBeenCalled()
+  })
+
+  it('surfaces folder creation and write errors', async () => {
+    const { renderer, encodeImage, writer } = setup()
+    writer.ensureDirectory.mockRejectedValueOnce(new Error('permission denied'))
+    const folderError = await exportMaterialProject({
+      project: project(),
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer,
+      renderer,
+      encodeImage,
+    })
+    expect(folderError.ok).toBe(false)
+    if (!folderError.ok) expect(folderError.error).toContain('permission denied')
+
+    const setup2 = setup()
+    setup2.writer.writeFile.mockRejectedValueOnce(new Error('quota exceeded'))
+    const writeError = await exportMaterialProject({
+      project: project(),
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer: setup2.writer,
+      renderer: setup2.renderer,
+      encodeImage: setup2.encodeImage,
+    })
+    expect(writeError.ok).toBe(false)
+    if (!writeError.ok) expect(writeError.error).toContain('quota exceeded')
+  })
+})

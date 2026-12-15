@@ -8,12 +8,12 @@
     "name": "mode777"
   },
   "engines": {
-    "exo": ">=0.1.0"
+    "exo": ">=0.14.0"
   },
   "runtime": {
     "entry": "plugin.html"
   },
-  "permissions": ["workspace:read", "workspace:write", "events:subscribe"],
+  "permissions": ["workspace:read", "workspace:write", "workspace:files", "events:subscribe"],
   "contributes": {
     "fileEditors": [
       {

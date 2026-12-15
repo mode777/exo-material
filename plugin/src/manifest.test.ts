@@ -47,9 +47,9 @@ describe('manifest and plugin protocol boundaries', () => {
       version: '0.1.0',
       description: 'Node-based material editor for Exo.',
       publisher: { name: 'mode777' },
-      engines: { exo: '>=0.1.0' },
+      engines: { exo: '>=0.14.0' },
       runtime: { entry: 'plugin.html' },
-      permissions: ['workspace:read', 'workspace:write', 'events:subscribe'],
+      permissions: ['workspace:read', 'workspace:write', 'workspace:files', 'events:subscribe'],
     })
     expect(manifest.contributes.fileEditors).toEqual([
       {
