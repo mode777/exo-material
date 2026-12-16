@@ -14,6 +14,8 @@ interface NodeCardProps {
   onDelete: () => void
   onParamChange: (key: string, value: ParamValue) => void
   onPortClick: (portId: string, direction: 'input' | 'output') => void
+  pickingMaterial?: boolean
+  onPickMaterial?: () => void
 }
 
 function ParamControl({
@@ -83,6 +85,8 @@ export function NodeCard({
   onDelete,
   onParamChange,
   onPortClick,
+  pickingMaterial = false,
+  onPickMaterial,
 }: NodeCardProps) {
   return (
     <div
@@ -158,12 +162,32 @@ export function NodeCard({
 
       {definition.params.length > 0 ? (
         <div className="node-params">
-          {definition.params.map((param) => (
-            <label key={param.key} className="node-param">
-              <span>{param.label}</span>
-              <ParamControl node={node} param={param} onParamChange={onParamChange} />
-            </label>
-          ))}
+          {definition.params.map((param) => {
+            const isMaterialFolder = node.type === 'material' && param.key === 'folder'
+            return (
+              <div key={param.key} className="node-param">
+                <label className="node-param-label">
+                  <span>{param.label}</span>
+                  <ParamControl node={node} param={param} onParamChange={onParamChange} />
+                </label>
+                {isMaterialFolder ? (
+                  <button
+                    type="button"
+                    className="node-param-picker"
+                    disabled={pickingMaterial}
+                    aria-busy={pickingMaterial}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      onPickMaterial?.()
+                    }}
+                  >
+                    Pick material…
+                  </button>
+                ) : null}
+              </div>
+            )
+          })}
         </div>
       ) : null}
     </div>

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { NODE_DEFINITIONS, getNodeDefinition } from '../graph/catalog'
 import { addConnection, addNode, moveNode, removeNode, updateNodeParams } from '../graph/project'
 import type { MaterialProject, ParamValue, PortRef } from '../graph/types'
+import type { PickMaterialFolderResult } from '../materialPicker'
 import { NODE_WIDTH, portCenterY } from './graphLayout'
 import { NodeCard } from './NodeCard'
 
@@ -10,6 +11,7 @@ interface GraphEditorProps {
   onChange: (project: MaterialProject) => void
   selectedNodeId: string | null
   onSelectNode: (nodeId: string | null) => void
+  pickMaterialFolder?: () => Promise<PickMaterialFolderResult>
 }
 
 interface NodePosition {
@@ -65,10 +67,13 @@ export function GraphEditor({
   onChange,
   selectedNodeId,
   onSelectNode,
+  pickMaterialFolder,
 }: GraphEditorProps) {
   const [nodeType, setNodeType] = useState('noise')
   const [pending, setPending] = useState<PortRef | null>(null)
   const [message, setMessage] = useState<string | null>(null)
+  const [pickingNodeId, setPickingNodeId] = useState<string | null>(null)
+  const pickingRef = useRef<string | null>(null)
   const [dragPosition, setDragPosition] = useState<{ nodeId: string; x: number; y: number } | null>(
     null,
   )
@@ -172,6 +177,29 @@ export function GraphEditor({
     onChange(updateNodeParams(project, nodeId, { [key]: value }))
   }
 
+  const handlePickMaterial = async (nodeId: string) => {
+    if (!pickMaterialFolder || pickingRef.current !== null) return
+    pickingRef.current = nodeId
+    setPickingNodeId(nodeId)
+    setMessage(null)
+    try {
+      const result = await pickMaterialFolder()
+      if (!projectRef.current.nodes.some((node) => node.id === nodeId)) return
+      if (result.status === 'selected') {
+        onChangeRef.current(updateNodeParams(projectRef.current, nodeId, { folder: result.folder }))
+      } else if (result.status === 'error') {
+        setMessage(result.error)
+      }
+    } catch (error) {
+      setMessage(
+        `Could not pick a material folder: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    } finally {
+      pickingRef.current = null
+      setPickingNodeId(null)
+    }
+  }
+
   return (
     <div className="graph-editor">
       <div className="graph-toolbar">
@@ -261,6 +289,10 @@ export function GraphEditor({
               onDelete={() => handleDelete(node.id)}
               onParamChange={(key, value) => handleParamChange(node.id, key, value)}
               onPortClick={(portId, direction) => handlePortClick(node.id, portId, direction)}
+              pickingMaterial={pickingNodeId === node.id}
+              onPickMaterial={() => {
+                void handlePickMaterial(node.id)
+              }}
             />
           )
         })}

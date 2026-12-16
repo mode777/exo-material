@@ -20,6 +20,7 @@ class FakeBridge implements SessionBridge {
   text = INITIAL
   version = 'v1'
   capabilities = { workspaceFiles: true }
+  requestFiles?: SessionBridge['requestFiles']
   mkdir = vi.fn(async (path: string) => ({ path }))
   writeFile = vi.fn(async (path: string) => ({ path, version: 'v2' }))
   readFile: SessionBridge['readFile'] = vi.fn(
@@ -261,6 +262,62 @@ describe('MaterialEditorSession', () => {
     expect(binary.path).toBe('/PolyHaven/rock_face_03/diff.jpg')
     expect(new TextDecoder().decode(binary.bytes)).toBe('hello image bytes')
     expect(bridge.readFile).toHaveBeenLastCalledWith('/PolyHaven/rock_face_03/diff.jpg', 'binary')
+  })
+
+  it('picks a material folder through the bridge file picker and text reader', async () => {
+    const { bridge, session } = await startedSession()
+    bridge.requestFiles = vi.fn(async () => ['/PolyHaven/rock_face_03/metadata.json'])
+    bridge.text = JSON.stringify({
+      selection: { maps: [{ key: 'Diffuse', file: 'rock_face_03_diff_2k.jpg' }] },
+    })
+
+    const result = await session.pickMaterialFolder()
+
+    expect(result).toEqual({ status: 'selected', folder: '/PolyHaven/rock_face_03' })
+    expect(bridge.requestFiles).toHaveBeenCalledWith({ multiple: false })
+    expect(bridge.readFile).toHaveBeenLastCalledWith(
+      '/PolyHaven/rock_face_03/metadata.json',
+      'utf8',
+    )
+  })
+
+  it('returns cancelled when the material picker is dismissed', async () => {
+    const { bridge, session } = await startedSession()
+    bridge.requestFiles = vi.fn(async () => [])
+
+    expect(await session.pickMaterialFolder()).toEqual({ status: 'cancelled' })
+    expect(bridge.readFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports an actionable error when the bridge has no file picker', async () => {
+    const { session } = await startedSession()
+    const before = state(session)
+
+    const result = await session.pickMaterialFolder()
+
+    expect(result.status).toBe('error')
+    if (result.status !== 'error') return
+    expect(result.error).toMatch(/not available/i)
+    expect(result.error).toMatch(/manually/i)
+    expect(state(session)).toBe(before)
+  })
+
+  it('preserves session state when the bridge picker rejects', async () => {
+    const { bridge, session } = await startedSession()
+    session.setContent('{"nodes":[1]}')
+    bridge.requestFiles = vi.fn(async () => {
+      throw Object.assign(new Error('denied'), { code: 'permission-denied' })
+    })
+    const before = state(session)
+
+    const result = await session.pickMaterialFolder()
+
+    expect(result.status).toBe('error')
+    if (result.status !== 'error') return
+    expect(result.error).toMatch(/permission/i)
+    expect(result.error).toMatch(/manually/i)
+    expect(state(session)).toBe(before)
+    expect(state(session)).toMatchObject({ content: '{"nodes":[1]}', dirty: true })
   })
 
   it('creates workspace directories and writes exported bytes', async () => {

@@ -5,6 +5,7 @@ import type {
   SaveResult,
   ShellErrorPayload,
 } from '@exo/plugin-sdk'
+import { pickMaterialFolder, type PickMaterialFolderResult } from './materialPicker'
 
 export type SessionStatus = 'loading' | 'ready' | 'error' | 'disposed'
 
@@ -29,6 +30,7 @@ export interface SessionBridge {
     encoding: 'binary',
   ): Promise<{ path: string; version: string; bytes: ArrayBuffer }>
   readonly capabilities?: { workspaceFiles?: boolean }
+  requestFiles?(options?: { multiple?: boolean }): Promise<string[]>
   mkdir?(path: string, options?: { recursive?: boolean }): Promise<{ path: string }>
   writeFile?(
     path: string,
@@ -86,6 +88,13 @@ export class MaterialEditorSession {
     path: string,
   ): Promise<{ path: string; version: string; bytes: ArrayBuffer }> {
     return this.bridge.readFile(path, 'binary')
+  }
+
+  async pickMaterialFolder(): Promise<PickMaterialFolderResult> {
+    return pickMaterialFolder(
+      this.bridge.requestFiles?.bind(this.bridge),
+      (path) => this.readTextFile(path),
+    )
   }
 
   async ensureWorkspaceDirectory(path: string): Promise<void> {

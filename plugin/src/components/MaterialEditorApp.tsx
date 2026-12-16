@@ -94,6 +94,8 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
     [session],
   )
 
+  const pickMaterialFolder = useMemo(() => () => session.pickMaterialFolder(), [session])
+
   const updateProject = (next: MaterialProject) => {
     const text = serializeProject(next)
     lastSerialized.current = text
@@ -140,6 +142,7 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
             onChange={updateProject}
             selectedNodeId={selectedNodeId}
             onSelectNode={setSelectedNodeId}
+            pickMaterialFolder={pickMaterialFolder}
           />
           <aside className="editor-sidebar">
             <MapPreviewPanel project={project} workspace={workspace} />
