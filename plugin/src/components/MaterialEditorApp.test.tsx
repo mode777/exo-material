@@ -314,6 +314,19 @@ describe('MaterialEditorApp graph editor', () => {
     expect(screen.getByText('Reloaded from disk.')).toBeTruthy()
   })
 
+  it('renders Pick material beside the Material folder input and keeps manual entry working', async () => {
+    const { session } = await renderEditor(makeProject())
+    const input = screen.getByLabelText('Material folder')
+    const button = pickMaterialButton()
+
+    expect(input.closest('.node-param')?.contains(button)).toBe(true)
+    expect(input).toHaveProperty('disabled', false)
+
+    fireEvent.change(input, { target: { value: '/manual/rocks' } })
+    expect(projectFromSession(session).nodes[0].params.folder).toBe('/manual/rocks')
+    expect(session.getState().dirty).toBe(true)
+  })
+
   it('picks a material folder from metadata.json and marks the project dirty', async () => {
     const { bridge, session } = await renderEditor(makeProject())
     bridge.requestFiles = vi.fn(async () => [METADATA_PATH])
