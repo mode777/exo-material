@@ -73,6 +73,9 @@ jobs:
       - name: Install OpenSpec CLI
         run: npm install --global @fission-ai/openspec@2.4.1
 
+      - name: Install project dependencies
+        run: npm ci
+
       - name: Run deterministic checks
         id: check
         env:
