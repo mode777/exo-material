@@ -56,7 +56,7 @@ describe('manifest and plugin protocol boundaries', () => {
         glob: '**/*.material.json',
         entry: 'editor.html',
         label: 'Material',
-        priority: 10,
+        priority: 50,
         rendering: 'frame',
       },
     ])
