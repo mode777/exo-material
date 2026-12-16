@@ -354,11 +354,24 @@ select {
   font-size: 0.85em;
 }
 
+.node-param-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
 .node-param input,
 .node-param select {
   width: 110px;
   min-width: 0;
   color: var(--exo-input-fg);
+}
+
+.node-param-picker {
+  flex-shrink: 0;
 }
 
 .editor-sidebar {

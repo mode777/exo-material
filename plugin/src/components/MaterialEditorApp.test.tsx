@@ -50,16 +50,20 @@ class FakeBridge implements SessionBridge {
   readonly file = { path: '/materials/rock.material.json', version: 'v1' }
   text: string
   version = 'v1'
+  readonly files = new Map<string, string>()
+  requestFiles?: SessionBridge['requestFiles']
   readFile: SessionBridge['readFile'] = vi.fn(
     async (path: string, encoding: 'utf8' | 'binary' = 'utf8') => {
+      const text = path === this.file.path ? this.text : this.files.get(path)
+      if (text === undefined) throw new Error(`Workspace file not found: ${path}`)
       if (encoding === 'binary') {
         return {
           path,
           version: this.version,
-          bytes: new TextEncoder().encode(this.text).buffer as ArrayBuffer,
+          bytes: new TextEncoder().encode(text).buffer as ArrayBuffer,
         }
       }
-      return { path, version: this.version, text: this.text }
+      return { path, version: this.version, text }
     },
   ) as unknown as SessionBridge['readFile']
   setDirty = vi.fn<(dirty: boolean) => void>()
@@ -176,6 +180,30 @@ function projectFromSession(session: MaterialEditorSession): MaterialProject {
   return parsed.project
 }
 
+const METADATA_PATH = '/PolyHaven/rock_face_03/metadata.json'
+const VALID_METADATA = JSON.stringify({
+  selection: {
+    maps: [
+      { key: 'Diffuse', file: 'rock_face_03_diff_2k.jpg' },
+      { key: 'nor_gl', file: 'rock_face_03_nor_gl_2k.jpg' },
+    ],
+  },
+})
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+function pickMaterialButton(): HTMLButtonElement {
+  return screen.getByRole('button', { name: 'Pick material…' }) as HTMLButtonElement
+}
+
 describe('MaterialEditorApp graph editor', () => {
   it('renders a saved graph instead of the raw JSON placeholder', async () => {
     await renderEditor(makeProject())
@@ -284,6 +312,164 @@ describe('MaterialEditorApp graph editor', () => {
       expect(screen.getByDisplayValue('/new-rocks')).toBeTruthy()
     })
     expect(screen.getByText('Reloaded from disk.')).toBeTruthy()
+  })
+
+  it('picks a material folder from metadata.json and marks the project dirty', async () => {
+    const { bridge, session } = await renderEditor(makeProject())
+    bridge.requestFiles = vi.fn(async () => [METADATA_PATH])
+    bridge.files.set(METADATA_PATH, VALID_METADATA)
+
+    fireEvent.click(pickMaterialButton())
+
+    await waitFor(() => {
+      expect(projectFromSession(session).nodes[0].params.folder).toBe('/PolyHaven/rock_face_03')
+    })
+    expect(bridge.requestFiles).toHaveBeenCalledWith({ multiple: false })
+    expect(screen.getByLabelText('Material folder')).toHaveProperty(
+      'value',
+      '/PolyHaven/rock_face_03',
+    )
+    expect(session.getState().dirty).toBe(true)
+    const saved = projectFromSession(session)
+    expect(saved.schemaVersion).toBe(1)
+    expect(saved.nodes[0].params).toEqual({ folder: '/PolyHaven/rock_face_03' })
+  })
+
+  it('leaves the project unchanged when the material picker is cancelled', async () => {
+    const { bridge, session } = await renderEditor(makeProject())
+    const picker = deferred<string[]>()
+    bridge.requestFiles = vi.fn(() => picker.promise)
+    const before = session.getState()
+
+    fireEvent.click(pickMaterialButton())
+    expect(pickMaterialButton()).toHaveProperty('disabled', true)
+    await act(async () => {
+      picker.resolve([])
+    })
+    await waitFor(() => expect(pickMaterialButton()).toHaveProperty('disabled', false))
+
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+    expect(projectFromSession(session).nodes[0].params.folder).toBe('/rocks')
+  })
+
+  it('rejects a non-metadata selection with an actionable error', async () => {
+    const { bridge, session } = await renderEditor(makeProject())
+    const before = session.getState()
+    bridge.requestFiles = vi.fn(async () => [
+      '/PolyHaven/rock_face_03/rock_face_03_diff_2k.jpg',
+    ])
+
+    fireEvent.click(pickMaterialButton())
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(/metadata\.json/)
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+    expect(projectFromSession(session).nodes[0].params.folder).toBe('/rocks')
+  })
+
+  it('rejects invalid material metadata without changing the folder', async () => {
+    const { bridge, session } = await renderEditor(makeProject())
+    const before = session.getState()
+    bridge.requestFiles = vi.fn(async () => [METADATA_PATH])
+    bridge.files.set(METADATA_PATH, '{ not json')
+
+    fireEvent.click(pickMaterialButton())
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(/not valid JSON/)
+    expect(session.getState().content).toBe(before.content)
+    expect(projectFromSession(session).nodes[0].params.folder).toBe('/rocks')
+  })
+
+  it('rejects metadata without usable maps without changing the folder', async () => {
+    const { bridge, session } = await renderEditor(makeProject())
+    const before = session.getState()
+    bridge.requestFiles = vi.fn(async () => [METADATA_PATH])
+    bridge.files.set(METADATA_PATH, JSON.stringify({ selection: { maps: [] } }))
+
+    fireEvent.click(pickMaterialButton())
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(/no usable map entries/)
+    expect(session.getState().content).toBe(before.content)
+    expect(projectFromSession(session).nodes[0].params.folder).toBe('/rocks')
+  })
+
+  it('reports picker permission denial while manual folder entry stays usable', async () => {
+    const { bridge, session } = await renderEditor(makeProject())
+    bridge.requestFiles = vi.fn(async () => {
+      throw Object.assign(new Error('denied'), { code: 'permission-denied' })
+    })
+
+    fireEvent.click(pickMaterialButton())
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(/permission/i)
+    expect(alert.textContent).toMatch(/manually/i)
+    expect(projectFromSession(session).nodes[0].params.folder).toBe('/rocks')
+
+    const input = screen.getByLabelText('Material folder')
+    expect(input).toHaveProperty('disabled', false)
+    fireEvent.change(input, { target: { value: '/manual/rocks' } })
+    expect(projectFromSession(session).nodes[0].params.folder).toBe('/manual/rocks')
+  })
+
+  it('reports an unavailable picker while manual folder entry stays usable', async () => {
+    const { session } = await renderEditor(makeProject())
+
+    fireEvent.click(pickMaterialButton())
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(/not available/i)
+    expect(alert.textContent).toMatch(/manually/i)
+    expect(projectFromSession(session).nodes[0].params.folder).toBe('/rocks')
+
+    const input = screen.getByLabelText('Material folder')
+    fireEvent.change(input, { target: { value: '/manual/rocks' } })
+    expect(projectFromSession(session).nodes[0].params.folder).toBe('/manual/rocks')
+  })
+
+  it('does not duplicate a material picker request while one is pending', async () => {
+    const { bridge, session } = await renderEditor(makeProject())
+    const picker = deferred<string[]>()
+    bridge.requestFiles = vi.fn(() => picker.promise)
+    bridge.files.set(METADATA_PATH, VALID_METADATA)
+
+    const button = pickMaterialButton()
+    fireEvent.click(button)
+    await waitFor(() => expect(bridge.requestFiles).toHaveBeenCalledTimes(1))
+    expect(button).toHaveProperty('disabled', true)
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(bridge.requestFiles).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      picker.resolve([METADATA_PATH])
+    })
+    await waitFor(() => {
+      expect(projectFromSession(session).nodes[0].params.folder).toBe('/PolyHaven/rock_face_03')
+    })
+  })
+
+  it('ignores a picker result when the target node was deleted while pending', async () => {
+    const { bridge, session } = await renderEditor(makeProject())
+    const picker = deferred<string[]>()
+    bridge.requestFiles = vi.fn(() => picker.promise)
+    bridge.files.set(METADATA_PATH, VALID_METADATA)
+
+    fireEvent.click(pickMaterialButton())
+    await waitFor(() => expect(bridge.requestFiles).toHaveBeenCalledTimes(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete mat' }))
+    const before = session.getState().content
+
+    await act(async () => {
+      picker.resolve([METADATA_PATH])
+    })
+
+    expect(projectFromSession(session).nodes.map((node) => node.id)).toEqual(['out'])
+    expect(session.getState().content).toBe(before)
   })
 
   it('shows an actionable parse error for invalid project JSON', async () => {
