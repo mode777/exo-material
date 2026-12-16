@@ -1,8 +1,12 @@
-## Nanospec docs
-Read [Project](specs/project.md), [Tech stack](specs/tech-stack.md) and [Memory](specs/memory.md) first; read other specs only when relevant.
+## AI factory and OpenSpec
 
-- Requirements: [Requirements](specs/requirements/)
-- Architecture: [System architecture](specs/architecture/system.md), [Module architecture](specs/architecture/)
-- Changes: [Active changes](changes/), [Archived changes](changes/archive/)
+This repository uses the GitHub-native AI factory (see [README](README.md)).
 
-Baseline specs are updated only through `nsx-init`, `nsx-explore` and `nsx-sync`; `nsx-retro` may update `specs/memory.md` only.
+- Baseline specs: [openspec/specs/](openspec/specs/)
+- Active and archived changes: [openspec/changes/](openspec/changes/)
+- Project context and OpenSpec rules: [openspec/config.yaml](openspec/config.yaml)
+- Factory roles: [.opencode/agents/](.opencode/agents/)
+- OpenSpec skills: [.agents/skills/](.agents/skills/)
+- Deterministic checks: [scripts/factory/checks.sh](scripts/factory/checks.sh)
+
+Read `openspec/config.yaml` and the relevant baseline specs before planning or implementing. Implementation work follows the approved OpenSpec change and must pass `bash scripts/factory/checks.sh`.

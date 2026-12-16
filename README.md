@@ -1,15 +1,18 @@
 # Exo Material
 
-Node-based material editor delivered as an Exo editor plugin. It opens `*.material.json` material projects in a frame editor and will generate and export PBR texture maps with metadata.
+Node-based material editor delivered as an Exo editor plugin. It opens `*.material.json` material projects in a frame editor and generates and exports PBR texture maps with metadata.
 
 ## Repository layout
 
 ```text
-sdk/       vendored @exo/plugin-sdk (keep unmodified)
-plugin/    Exo plugin pages and source
-specs/     nanospec baseline documentation
-changes/   nanospec change plans and archive
-ref/       reference material metadata
+sdk/              vendored @exo/plugin-sdk (keep unmodified)
+plugin/           Exo plugin pages and source
+openspec/         OpenSpec baseline specs and change archive
+scripts/factory/  deterministic checks and factory automation scripts
+.github/          issue forms, factory workflows, Pages deploy
+.opencode/agents/ factory role agents
+.agents/skills/   project-scoped OpenSpec skills
+ref/              reference material metadata
 ```
 
 ## Commands
@@ -22,6 +25,24 @@ npm test
 npm run typecheck
 npm run lint
 ```
+
+## AI factory
+
+This repository uses the lightweight GitHub-native AI factory (from [mode777/ai-factory](https://github.com/mode777/ai-factory)) with OpenSpec. Issues are clarified and planned into OpenSpec changes before implementation, and human approvals gate the spec, implementation, and archive pull requests.
+
+One-time GitHub setup (run from a checkout authenticated with `gh`):
+
+```bash
+gh secret set OPENCODE_API_KEY --repo OWNER/REPO
+scripts/factory/setup-repo.sh --protect
+# Optional additional approvers:
+gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
+```
+
+- Project context and OpenSpec rules live in `openspec/config.yaml`.
+- Baseline capabilities live in `openspec/specs/`.
+- Deterministic checks live in `scripts/factory/checks.sh` and run `npm test`, `npm run lint`, `npm run typecheck`, and `npm run build`.
+- Open a **Factory feature request** or **Factory bug report** issue, then apply the `factory:intake` label to start the Clarifier. Use `/factory clarify`, `/factory ready`, and `/factory review` as described in the factory README.
 
 ## Local test against the deployed Exo shell
 

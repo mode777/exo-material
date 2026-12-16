@@ -1,4 +1,14 @@
+# Keep local and generated junk out of commits.
 node_modules/
 plugin/dist/
+dist/
+build/
 *.tsbuildinfo
+__pycache__/
+*.pyc
 .DS_Store
+*.log
+coverage/
+.playwright/
+.env
+.env.*
