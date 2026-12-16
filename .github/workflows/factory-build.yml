@@ -70,6 +70,9 @@ jobs:
       - name: Install OpenCode and OpenSpec CLIs
         run: npm install --global @opencode/cli@2.5.1 @fission-ai/openspec@2.4.1
 
+      - name: Install project dependencies
+        run: npm ci
+
       - name: Resolve OpenSpec change
         id: context
         env:
