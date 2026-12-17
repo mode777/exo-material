@@ -42,8 +42,10 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 - Project context and OpenSpec rules live in `openspec/config.yaml`.
 - Baseline capabilities live in `openspec/specs/`.
 - Deterministic checks live in `scripts/factory/checks.sh` and run `npm test`, `npm run lint`, `npm run typecheck`, and `npm run build`.
-- The Builder/Verifier workflow merges the latest `main` before verification. If that produces conflicts, the Builder resolves them in the working tree while preserving both changes, then checks and independent verification run again.
-- Open a **Factory feature request** or **Factory bug report** issue, then apply the `factory:intake` label to start the Clarifier. Use `/factory clarify`, `/factory ready`, and `/factory review` as described in the factory README.
+- The Builder/Verifier workflow reuses an existing `factory/impl/issue-*` branch when present and merges the latest `main` before verification. If that produces conflicts, the Builder resolves them in the working tree while preserving both changes, then checks and independent verification run again.
+- Every blocked issue/PR comment includes a **Needs human action** section with the exact next step. When approval is required (Spec, Implementation, or Archive PR), the factory posts a clear approval/merge checklist with the PR link and `factory/gate` requirement.
+- If an issue is `factory:blocked` or `factory:review`, comment `/factory build` on the issue or its implementation PR to retry the existing branch: the factory syncs `main`, automatically resolves merge conflicts, and re-runs checks and verification.
+- Open a **Factory feature request** or **Factory bug report** issue, then apply the `factory:intake` label to start the Clarifier. Use `/factory clarify`, `/factory ready`, `/factory build`, and `/factory review` as described in the factory README.
 
 ## Local test against the deployed Exo shell
 

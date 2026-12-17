@@ -242,6 +242,34 @@ def merge_latest_main() -> tuple[str, list[str], str]:
     return "error", [], output
 
 
+def prepare_branch() -> None:
+    """Use the existing implementation branch when present, otherwise create it."""
+    remote = run(
+        ["git", "ls-remote", "--exit-code", "--heads", "origin", BRANCH],
+        check=False,
+    )
+    if remote.returncode == 0:
+        log(f"Using existing implementation branch {BRANCH}")
+        run(["git", "fetch", "origin", BRANCH])
+        run(["git", "checkout", "-B", BRANCH, f"origin/{BRANCH}"])
+    elif remote.returncode == 2:
+        log(f"Creating new implementation branch {BRANCH}")
+        run(["git", "switch", "-C", BRANCH])
+    else:
+        raise RuntimeError(
+            f"Could not inspect remote branch {BRANCH}: {(remote.stdout + remote.stderr).strip()}"
+        )
+
+
+def workflow_run_url() -> str:
+    server = os.environ.get("GITHUB_SERVER_URL", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", REPO)
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    if server and run_id:
+        return f"{server}/{repo}/actions/runs/{run_id}"
+    return ""
+
+
 def deterministic_checks() -> tuple[bool, str]:
     commands = [
         (["bash", "scripts/factory/checks.sh"], "scripts/factory/checks.sh"),
@@ -385,6 +413,7 @@ def main() -> int:
         ]
     )
     run(["gh", "auth", "setup-git"])
+    prepare_branch()
 
     set_state("build")
     pr_number = ""
@@ -429,21 +458,6 @@ def main() -> int:
                     "Builder left unresolved merge conflicts: " + ", ".join(unresolved)
                 )
 
-            scope = run(
-                [
-                    sys.executable,
-                    "scripts/factory/check_scope.py",
-                    "--role",
-                    "builder",
-                    "--change-id",
-                    CHANGE_ID,
-                ],
-                check=False,
-            )
-            log(scope.stdout or "")
-            if scope.returncode != 0:
-                raise RuntimeError("Builder changed files outside the allowed scope")
-
             if not git_has_changes() and not merge_in_progress():
                 feedback = TEMP / f"feedback-{attempt}.md"
                 feedback.write_text(
@@ -464,7 +478,6 @@ def main() -> int:
                 else f"fix: issue #{ISSUE_NUMBER} verification attempt {attempt}"
             )
             run(["git", "commit", "-m", message])
-            has_commit = True
 
             merge_status, conflicts, merge_output = merge_latest_main()
             if merge_output:
@@ -498,6 +511,24 @@ def main() -> int:
                 set_state("build")
                 continue
 
+            scope = run(
+                [
+                    sys.executable,
+                    "scripts/factory/check_scope.py",
+                    "--role",
+                    "builder",
+                    "--change-id",
+                    CHANGE_ID,
+                    "--against",
+                    "origin/main",
+                ],
+                check=False,
+            )
+            log(scope.stdout or "")
+            if scope.returncode != 0:
+                raise RuntimeError("Builder changed files outside the allowed scope")
+
+            has_commit = True
             head_sha = run(["git", "rev-parse", "HEAD"]).stdout.strip()
             run(["git", "push", "--force", "origin", f"HEAD:{BRANCH}"])
 
@@ -551,18 +582,36 @@ def main() -> int:
                 set_status(head_sha, "success", "Factory verification passed", pr_number)
                 summary = "\n".join(
                     [
-                        f"Implementation verification passed for #{ISSUE_NUMBER}.",
+                        f"### Factory Builder / Verifier passed for #{ISSUE_NUMBER}",
                         "",
                         f"- PR: {pr_url}",
                         f"- Commit: `{head_sha}`",
                         f"- OpenSpec change: `{CHANGE_ID}`",
                         "",
-                        "The PR is now ready for human review. It still needs approval and must pass the `factory/gate` check before merge.",
+                        "### Needs human action",
+                        "",
+                        "Human approval is required before merging:",
+                        f"1. Review and approve {pr_url}.",
+                        "2. Confirm the required `factory/gate` check is passing, then merge the PR.",
+                        "3. Merging closes the issue and automatically starts the archive workflow.",
                         "",
                         (builder_out.read_text(encoding="utf-8", errors="replace").strip()[-4000:] or ""),
                     ]
                 )
                 issue_comment(summary)
+                pr_comment(
+                    pr_number,
+                    "\n".join(
+                        [
+                            "### Needs human action",
+                            "",
+                            "Factory verification passed on this commit. Human approval is required before merge:",
+                            "- Review and approve this PR.",
+                            "- Confirm `factory/gate` is passing, then merge.",
+                            "",
+                        ]
+                    ),
+                )
                 set_state("review")
                 log("Build and verification completed successfully.")
                 return 0
@@ -606,13 +655,20 @@ def main() -> int:
                         "Factory verification failed",
                         pr_number,
                     )
+            run_url = workflow_run_url()
             failure_body = "\n".join(
                 [
-                    "### Factory Builder / Verifier failed",
+                    "### Factory Builder / Verifier blocked",
                     "",
-                    f"OpenSpec change `{CHANGE_ID}` did not complete verification: {exc}",
+                    f"OpenSpec change `{CHANGE_ID}` did not complete: {exc}",
                     "",
-                    "The issue is blocked for human intervention. See the workflow run and implementation branch logs for details.",
+                    f"The issue is labeled `factory:blocked` and automation has stopped.{(f' Workflow run: {run_url}') if run_url else ''}",
+                    "",
+                    "### Needs human action",
+                    "",
+                    "1. Review the failure details above" + (f" and PR {pr_url}" if pr_url else "") + ".",
+                    "2. Resolve the blocker. If scope or intended behavior needs to change, comment `/factory clarify` or `/factory ready` on the issue to update the plan.",
+                    "3. Retry the existing implementation branch by commenting `/factory build` on the issue or PR. The factory merges the latest `main`, lets the Builder resolve merge conflicts automatically, and re-runs checks and verification.",
                     "",
                 ]
             )
