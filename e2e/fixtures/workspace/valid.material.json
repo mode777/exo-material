@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "nodes": [
+    {
+      "id": "noise-1",
+      "type": "noise",
+      "x": 40,
+      "y": 60,
+      "params": {
+        "scale": 8,
+        "octaves": 4,
+        "seed": 0
+      }
+    },
+    {
+      "id": "ramp-1",
+      "type": "color-ramp",
+      "x": 320,
+      "y": 60,
+      "params": {
+        "low": "#202020",
+        "high": "#f0f0f0",
+        "midpoint": 0.5
+      }
+    },
+    {
+      "id": "output-1",
+      "type": "material-output",
+      "x": 640,
+      "y": 60,
+      "params": {}
+    }
+  ],
+  "connections": [
+    {
+      "id": "connection-1",
+      "from": {
+        "nodeId": "noise-1",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "ramp-1",
+        "portId": "in"
+      }
+    },
+    {
+      "id": "connection-2",
+      "from": {
+        "nodeId": "ramp-1",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "output-1",
+        "portId": "baseColor"
+      }
+    },
+    {
+      "id": "connection-3",
+      "from": {
+        "nodeId": "noise-1",
+        "portId": "out"
+      },
+      "to": {
+        "nodeId": "output-1",
+        "portId": "roughness"
+      }
+    }
+  ],
+  "exportSettings": {
+    "resolution": "1k",
+    "format": "png",
+    "jpgQuality": 0.85
+  }
+}

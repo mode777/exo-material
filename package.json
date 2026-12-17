@@ -7,6 +7,10 @@
     "build": "npm run build --workspace plugin",
     "test": "npm test --workspace plugin",
     "typecheck": "npm run typecheck --workspace plugin",
-    "lint": "npm run lint --workspace plugin"
+    "lint": "npm run lint --workspace plugin",
+    "e2e": "npm run build --workspace plugin && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
   }
 }
