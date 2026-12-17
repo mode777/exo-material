@@ -16,6 +16,25 @@ const exportMocks = vi.hoisted(() => ({
   exportMaterialProject: vi.fn(),
 }))
 
+const sphereMocks = vi.hoisted(() => ({
+  createMapRenderer: vi.fn(),
+  createDisplayRenderer: vi.fn(),
+  renderSphereMaps: vi.fn(),
+  disposeMapRenderer: vi.fn(),
+  setMaps: vi.fn(),
+  setOrbit: vi.fn(),
+  renderDisplay: vi.fn(),
+  disposeDisplay: vi.fn(),
+}))
+
+vi.mock('../webgpu/sphereMapRenderer', () => ({
+  SphereMapRenderer: { create: sphereMocks.createMapRenderer },
+}))
+
+vi.mock('../sphere/SpherePreviewRenderer', () => ({
+  SpherePreviewRenderer: { create: sphereMocks.createDisplayRenderer },
+}))
+
 vi.mock('../webgpu/previewRenderer', () => ({
   WebGpuPreviewRenderer: {
     create: vi.fn(async () => ({
@@ -138,6 +157,30 @@ beforeEach(() => {
   exportMocks.dispose.mockReset()
   exportMocks.exportMaterialProject.mockReset()
   exportMocks.create.mockResolvedValue({ dispose: exportMocks.dispose })
+  for (const mock of Object.values(sphereMocks)) mock.mockReset()
+  sphereMocks.createMapRenderer.mockResolvedValue({
+    renderSphereMaps: sphereMocks.renderSphereMaps,
+    dispose: sphereMocks.disposeMapRenderer,
+  })
+  sphereMocks.createDisplayRenderer.mockResolvedValue({
+    setMaps: sphereMocks.setMaps,
+    setOrbit: sphereMocks.setOrbit,
+    render: sphereMocks.renderDisplay,
+    dispose: sphereMocks.disposeDisplay,
+  })
+  sphereMocks.renderSphereMaps.mockResolvedValue({
+    ok: true,
+    width: 1,
+    height: 1,
+    resolution: 2048,
+    maps: {
+      baseColor: { width: 1, height: 1, pixels: new Uint8ClampedArray([255, 255, 255, 255]) },
+      normal: { width: 1, height: 1, pixels: new Uint8ClampedArray([128, 128, 255, 255]) },
+      roughness: { width: 1, height: 1, pixels: new Uint8ClampedArray([128, 128, 128, 255]) },
+      metalness: { width: 1, height: 1, pixels: new Uint8ClampedArray([0, 0, 0, 255]) },
+      ao: { width: 1, height: 1, pixels: new Uint8ClampedArray([255, 255, 255, 255]) },
+    },
+  })
   exportMocks.exportMaterialProject.mockResolvedValue({
     ok: true,
     folder: '/materials/rock',
@@ -337,6 +380,53 @@ describe('MaterialSidebarApp', () => {
     )
     expect(bridge.sendExportSettings).not.toHaveBeenCalled()
     expect(liveSnapshot.content).toBe(serializeProject(project))
+  })
+
+  it('updates sphere maps on live project and resolution changes and disposes on unmount', async () => {
+    const bridge = new FakePanelBridge()
+    const view = render(<MaterialSidebarApp bridge={bridge} />)
+    const project = makeProject()
+    act(() => bridge.emitState(snapshot(project, { content: serializeProject(project), revision: 1 })))
+    await waitFor(() =>
+      expect(sphereMocks.renderSphereMaps).toHaveBeenCalledWith(
+        expect.objectContaining({ exportSettings: expect.objectContaining({ resolution: '2k' }) }),
+        bridge.workspace,
+        { yaw: 0, pitch: 0 },
+      ),
+    )
+
+    const updated = makeProject()
+    updated.exportSettings.resolution = '4k'
+    updated.nodes[0].params.folder = '/granite'
+    act(() =>
+      bridge.emitState(
+        snapshot(updated, { content: serializeProject(updated), revision: 2 }),
+      ),
+    )
+    await waitFor(() =>
+      expect(sphereMocks.renderSphereMaps).toHaveBeenLastCalledWith(
+        expect.objectContaining({ exportSettings: expect.objectContaining({ resolution: '4k' }) }),
+        bridge.workspace,
+        { yaw: 0, pitch: 0 },
+      ),
+    )
+    view.unmount()
+    expect(sphereMocks.disposeMapRenderer).toHaveBeenCalled()
+    expect(sphereMocks.disposeDisplay).toHaveBeenCalled()
+  })
+
+  it('keeps 2D preview and export available when the sphere display renderer fails', async () => {
+    const bridge = new FakePanelBridge()
+    sphereMocks.createDisplayRenderer.mockRejectedValueOnce(
+      new Error(
+        'PBR sphere display renderer could not initialize WebGL: no context. 2D previews and export remain available on WebGPU.',
+      ),
+    )
+    render(<MaterialSidebarApp bridge={bridge} />)
+    act(() => bridge.emitState(snapshot()))
+    expect(screen.getByLabelText('Map preview')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Export maps' })).toHaveProperty('disabled', false)
+    expect(await screen.findByText(/could not initialize WebGL/)).toBeTruthy()
   })
 
   it('shows bridge capability errors and snapshot parse errors', () => {

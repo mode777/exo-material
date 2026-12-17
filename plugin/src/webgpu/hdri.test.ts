@@ -140,7 +140,7 @@ describe('Radiance HDRI decoding', () => {
 
     const failing = vi.fn(async () => new Response('missing', { status: 404 }))
     await expect(loadBundledHdri(failing as unknown as typeof fetch)).rejects.toThrow(
-      /Bundled HDRI asset could not be loaded.*HTTP 404.*does not fall back to WebGL/,
+      /Bundled HDRI asset could not be loaded.*HTTP 404.*does not fetch a remote environment map at runtime/,
     )
   })
 })

@@ -105,6 +105,7 @@ describe('node catalog', () => {
   })
 
   it('provides shared default RGBA map constants', () => {
+    expect(DEFAULT_MAP_RGBA.baseColor).toEqual([255, 255, 255, 255])
     expect(DEFAULT_MAP_RGBA.normal).toEqual([128, 128, 255, 255])
     expect(DEFAULT_MAP_RGBA.roughness).toEqual([128, 128, 128, 255])
     expect(DEFAULT_MAP_RGBA.metalness).toEqual([0, 0, 0, 255])
