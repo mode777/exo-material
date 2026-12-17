@@ -61,7 +61,13 @@ async function serveFile(req, res, pathname) {
     return
   }
   if (resolved.error) {
-    sendText(res, resolved.error, resolved.error === 404 ? 'Not found\n' : 'Bad request\n')
+    const body =
+      resolved.error === 404
+        ? 'Not found\n'
+        : resolved.error === 403
+          ? 'Forbidden\n'
+          : 'Bad request\n'
+    sendText(res, resolved.error, body)
     return
   }
 
