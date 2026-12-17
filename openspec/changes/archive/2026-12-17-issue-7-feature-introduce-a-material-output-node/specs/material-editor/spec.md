@@ -25,6 +25,11 @@ While editing a material, the material editor SHALL render the selected map conn
 - **WHEN** the user selects a connected map on the Material Output node or edits the graph
 - **THEN** the right side panel renders the selected map in a 2D preview and updates it to reflect the edit
 
+#### Scenario: 2D preview keeps its preview resolution
+
+- **WHEN** the project export resolution changes
+- **THEN** the 2D map preview continues to render at its 256×256 preview target size
+
 #### Scenario: Only connected map ports are selectable
 
 - **WHEN** the Material Output node has Base Color / Diffuse connected and Roughness unconnected
