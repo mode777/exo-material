@@ -12,7 +12,20 @@ import {
 import type { MaterialProject, ParamValue, PortRef } from '../graph/types'
 import { checkNewConnection } from '../graph/validate'
 import type { PickMaterialFolderResult } from '../materialPicker'
-import { NODE_WIDTH, portCenterY } from './graphLayout'
+import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  NODE_WIDTH,
+  ZOOM_STEP,
+  normalizeWheelDelta,
+  portCenterY,
+  resetViewport,
+  screenDeltaToGraphDelta,
+  screenToGraph,
+  wheelZoomFactor,
+  zoomViewportAroundAnchor,
+} from './graphLayout'
+import type { Viewport } from './graphLayout'
 import { NodeCard } from './NodeCard'
 
 interface GraphEditorProps {
@@ -24,6 +37,7 @@ interface GraphEditorProps {
 }
 
 type PortDirection = 'input' | 'output'
+type ToolMode = 'edit' | 'pan' | 'zoom'
 
 interface PortRefWithDirection extends PortRef {
   direction: PortDirection
@@ -143,6 +157,18 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return contentEditable !== null && contentEditable.toLowerCase() !== 'false'
 }
 
+function isSpaceBlockedTarget(target: EventTarget | null): boolean {
+  if (isEditableTarget(target)) return true
+  if (!(target instanceof Element)) return false
+  return Boolean(target.closest('button'))
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (isEditableTarget(target)) return true
+  if (!(target instanceof Element)) return false
+  return Boolean(target.closest('button, a, label'))
+}
+
 export function GraphEditor({
   project,
   onChange,
@@ -160,16 +186,28 @@ export function GraphEditor({
   const [dragPosition, setDragPosition] = useState<{ nodeId: string; x: number; y: number } | null>(
     null,
   )
+  const [tool, setTool] = useState<ToolMode>('edit')
+  const [viewport, setViewport] = useState<Viewport>(() => resetViewport())
+  const viewportRef = useRef(viewport)
+  const spaceHeldRef = useRef(false)
   const dragRef = useRef<DragState | null>(null)
   const canvasRef = useRef<HTMLDivElement | null>(null)
   const portDragRef = useRef<PortDragTracking | null>(null)
   const portDragCleanupRef = useRef<(() => void) | null>(null)
   const suppressPortClickRef = useRef(false)
   const suppressClickTimerRef = useRef<number | null>(null)
+  const panCleanupRef = useRef<(() => void) | null>(null)
+  const panClickSuppressionRef = useRef(false)
+  const panClickTimerRef = useRef<number | null>(null)
   const projectRef = useRef(project)
   projectRef.current = project
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
+
+  const applyViewport = (next: Viewport) => {
+    viewportRef.current = next
+    setViewport(next)
+  }
 
   const positions = new Map<string, NodePosition>()
   for (const node of project.nodes) {
@@ -208,11 +246,73 @@ export function GraphEditor({
       portDragCleanupRef.current?.()
       portDragCleanupRef.current = null
       portDragRef.current = null
+      panCleanupRef.current?.()
+      panCleanupRef.current = null
       if (suppressClickTimerRef.current !== null) {
         window.clearTimeout(suppressClickTimerRef.current)
         suppressClickTimerRef.current = null
       }
+      if (panClickTimerRef.current !== null) {
+        window.clearTimeout(panClickTimerRef.current)
+        panClickTimerRef.current = null
+      }
     }
+  }, [])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== ' ' && event.code !== 'Space') return
+      if (
+        isSpaceBlockedTarget(event.target) ||
+        isSpaceBlockedTarget(document.activeElement)
+      ) {
+        return
+      }
+      const canvasFocused =
+        canvasRef.current !== null &&
+        (document.activeElement === canvasRef.current || event.target === canvasRef.current)
+      if (event.repeat) {
+        if (canvasFocused) event.preventDefault()
+        return
+      }
+      spaceHeldRef.current = true
+      if (canvasFocused) event.preventDefault()
+    }
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== ' ' && event.code !== 'Space') return
+      spaceHeldRef.current = false
+    }
+    const handleBlur = () => {
+      spaceHeldRef.current = false
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('keyup', handleKeyUp)
+    window.addEventListener('blur', handleBlur)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('keyup', handleKeyUp)
+      window.removeEventListener('blur', handleBlur)
+    }
+  }, [])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault()
+      const rect = canvas.getBoundingClientRect()
+      const anchor = {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+      }
+      const deltaY = normalizeWheelDelta(event.deltaY, event.deltaMode)
+      const current = viewportRef.current
+      applyViewport(
+        zoomViewportAroundAnchor(current, current.zoom * wheelZoomFactor(deltaY), anchor),
+      )
+    }
+    canvas.addEventListener('wheel', handleWheel, { passive: false })
+    return () => canvas.removeEventListener('wheel', handleWheel)
   }, [])
 
   useEffect(() => {
@@ -244,10 +344,10 @@ export function GraphEditor({
     const canvas = canvasRef.current
     if (!canvas) return { x: clientX, y: clientY }
     const rect = canvas.getBoundingClientRect()
-    return {
+    return screenToGraph(viewportRef.current, {
       x: clientX - rect.left + canvas.scrollLeft,
       y: clientY - rect.top + canvas.scrollTop,
-    }
+    })
   }
 
   const evaluateConnectionTarget = (
@@ -463,17 +563,25 @@ export function GraphEditor({
     const handleMove = (moveEvent: MouseEvent) => {
       const drag = dragRef.current
       if (!drag) return
+      const delta = screenDeltaToGraphDelta(viewportRef.current, {
+        x: moveEvent.clientX - drag.startX,
+        y: moveEvent.clientY - drag.startY,
+      })
       setDragPosition({
         nodeId: drag.nodeId,
-        x: drag.originX + moveEvent.clientX - drag.startX,
-        y: drag.originY + moveEvent.clientY - drag.startY,
+        x: drag.originX + delta.x,
+        y: drag.originY + delta.y,
       })
     }
     const handleUp = (upEvent: MouseEvent) => {
       const drag = dragRef.current
       if (!drag) return
-      const x = drag.originX + upEvent.clientX - drag.startX
-      const y = drag.originY + upEvent.clientY - drag.startY
+      const delta = screenDeltaToGraphDelta(viewportRef.current, {
+        x: upEvent.clientX - drag.startX,
+        y: upEvent.clientY - drag.startY,
+      })
+      const x = drag.originX + delta.x
+      const y = drag.originY + delta.y
       dragRef.current = null
       window.removeEventListener('mousemove', handleMove)
       window.removeEventListener('mouseup', handleUp)
@@ -533,6 +641,106 @@ export function GraphEditor({
     }
   }
 
+  const suppressNextPanClick = () => {
+    panClickSuppressionRef.current = true
+    if (panClickTimerRef.current !== null) {
+      window.clearTimeout(panClickTimerRef.current)
+    }
+    panClickTimerRef.current = window.setTimeout(() => {
+      panClickSuppressionRef.current = false
+      panClickTimerRef.current = null
+    }, 0)
+  }
+
+  const startPan = (startX: number, startY: number) => {
+    panCleanupRef.current?.()
+    const startViewport = viewportRef.current
+    const handleMove = (moveEvent: MouseEvent) => {
+      applyViewport({
+        x: startViewport.x + (moveEvent.clientX - startX),
+        y: startViewport.y + (moveEvent.clientY - startY),
+        zoom: startViewport.zoom,
+      })
+    }
+    const cleanup = () => {
+      window.removeEventListener('mousemove', handleMove)
+      window.removeEventListener('mouseup', handleUp)
+      window.removeEventListener('blur', handleBlur)
+      if (panCleanupRef.current === cleanup) panCleanupRef.current = null
+    }
+    const handleUp = () => {
+      suppressNextPanClick()
+      cleanup()
+    }
+    const handleBlur = () => {
+      cleanup()
+    }
+    panCleanupRef.current = cleanup
+    window.addEventListener('mousemove', handleMove)
+    window.addEventListener('mouseup', handleUp)
+    window.addEventListener('blur', handleBlur)
+  }
+
+  const handleCanvasMouseDownCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const isPrimary = event.button === 0
+    const isMiddle = event.button === 1
+    const isPanGesture =
+      (tool === 'pan' && isPrimary) || isMiddle || (isPrimary && spaceHeldRef.current)
+
+    if (isPanGesture) {
+      event.preventDefault()
+      event.stopPropagation()
+      event.currentTarget.focus()
+      startPan(event.clientX, event.clientY)
+      return
+    }
+
+    if (!isSpaceBlockedTarget(event.target)) {
+      event.currentTarget.focus()
+    }
+
+    if (tool === 'zoom' && isPrimary && !isInteractiveTarget(event.target)) {
+      event.preventDefault()
+      event.stopPropagation()
+    }
+  }
+
+  const handleCanvasClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (panClickSuppressionRef.current) {
+      panClickSuppressionRef.current = false
+      if (panClickTimerRef.current !== null) {
+        window.clearTimeout(panClickTimerRef.current)
+        panClickTimerRef.current = null
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (tool === 'zoom' && !isInteractiveTarget(event.target)) {
+      event.preventDefault()
+      event.stopPropagation()
+      const rect = event.currentTarget.getBoundingClientRect()
+      const anchor = {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+      }
+      const current = viewportRef.current
+      const factor = event.shiftKey ? 1 / ZOOM_STEP : ZOOM_STEP
+      applyViewport(zoomViewportAroundAnchor(current, current.zoom * factor, anchor))
+    }
+  }
+
+  const handleZoomStep = (factor: number) => {
+    const rect = canvasRef.current?.getBoundingClientRect()
+    const anchor = rect ? { x: rect.width / 2, y: rect.height / 2 } : { x: 0, y: 0 }
+    const current = viewportRef.current
+    applyViewport(zoomViewportAroundAnchor(current, current.zoom * factor, anchor))
+  }
+
+  const handleResetView = () => {
+    applyViewport(resetViewport())
+  }
+
   return (
     <div className="graph-editor">
       <div className="graph-toolbar">
@@ -568,6 +776,43 @@ export function GraphEditor({
             Remove selected connection
           </button>
         ) : null}
+        <div className="toolbar-group" role="group" aria-label="Canvas controls">
+          <button
+            type="button"
+            className="tool-toggle"
+            aria-pressed={tool === 'pan'}
+            onClick={() => setTool((current) => (current === 'pan' ? 'edit' : 'pan'))}
+          >
+            Pan tool
+          </button>
+          <button
+            type="button"
+            className="tool-toggle"
+            aria-pressed={tool === 'zoom'}
+            onClick={() => setTool((current) => (current === 'zoom' ? 'edit' : 'zoom'))}
+          >
+            Zoom tool
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            disabled={viewport.zoom >= MAX_ZOOM}
+            onClick={() => handleZoomStep(ZOOM_STEP)}
+          >
+            Zoom in
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom out"
+            disabled={viewport.zoom <= MIN_ZOOM}
+            onClick={() => handleZoomStep(1 / ZOOM_STEP)}
+          >
+            Zoom out
+          </button>
+          <button type="button" onClick={handleResetView}>
+            Reset view
+          </button>
+        </div>
       </div>
 
       {message ? (
@@ -578,10 +823,16 @@ export function GraphEditor({
 
       <div
         ref={canvasRef}
-        className={`graph-canvas${portDrag ? ' connection-dragging' : ''}${
+        tabIndex={0}
+        aria-label="Node canvas"
+        className={`graph-canvas${tool === 'pan' ? ' tool-pan' : ''}${
+          tool === 'zoom' ? ' tool-zoom' : ''
+        }${portDrag ? ' connection-dragging' : ''}${
           portDrag?.targetError ? ' connection-drop-forbidden' : ''
         }`}
         data-connection-drag={portDrag ? 'active' : undefined}
+        onMouseDownCapture={handleCanvasMouseDownCapture}
+        onClickCapture={handleCanvasClickCapture}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) {
             onSelectNode(null)
@@ -594,6 +845,12 @@ export function GraphEditor({
           }
         }}
       >
+        <div
+          className="graph-world"
+          style={{
+            transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+          }}
+        >
         <svg className="graph-wires" width="1800" height="1200" aria-hidden="true">
           {wires.map((wire) => {
             const selected = selectedConnectionId === wire.id
@@ -704,6 +961,7 @@ export function GraphEditor({
             />
           )
         })}
+        </div>
       </div>
     </div>
   )
