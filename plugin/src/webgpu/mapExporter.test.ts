@@ -31,6 +31,7 @@ describe('WebGpuExportRenderer', () => {
       expect([...pixels.slice(0, 4)]).toEqual([...DEFAULT_MAP_RGBA[map]])
       expect([...pixels.slice(12, 16)]).toEqual([...DEFAULT_MAP_RGBA[map]])
     }
+    expect([...createDefaultMapPixels('baseColor', 1)]).toEqual([255, 255, 255, 255])
     expect([...createDefaultMapPixels('normal', 1)]).toEqual([128, 128, 255, 255])
     expect([...createDefaultMapPixels('roughness', 1)]).toEqual([128, 128, 128, 255])
     expect([...createDefaultMapPixels('metalness', 1)]).toEqual([0, 0, 0, 255])

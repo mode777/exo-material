@@ -183,6 +183,6 @@ describe('resolveSpherePreviewResolution', () => {
     if (result.ok) return
     expect(result.error).toMatch(/1024x1024/)
     expect(result.error).toMatch(/512x512/)
-    expect(result.error).toMatch(/does not fall back to WebGL/)
+    expect(result.error).toMatch(/does not lower the sphere map resolution or move map generation off WebGPU/)
   })
 })

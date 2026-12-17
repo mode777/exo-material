@@ -1,0 +1,309 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { MaterialProject } from '../graph/types'
+import { SphereMapRenderer, SPHERE_PREVIEW_MAP_SIZE } from './sphereMapRenderer'
+
+const globals = globalThis as unknown as Record<string, unknown>
+globals.GPUTextureUsage = {
+  COPY_SRC: 1,
+  COPY_DST: 2,
+  TEXTURE_BINDING: 4,
+  STORAGE_BINDING: 8,
+  RENDER_ATTACHMENT: 16,
+}
+globals.GPUBufferUsage = {
+  MAP_READ: 1,
+  MAP_WRITE: 2,
+  COPY_SRC: 4,
+  COPY_DST: 8,
+  INDEX: 16,
+  VERTEX: 32,
+  UNIFORM: 64,
+  STORAGE: 128,
+}
+globals.GPUMapMode = { READ: 1, WRITE: 2 }
+
+function makeProject(resolution: '1k' | '2k' | '4k' = '2k'): MaterialProject {
+  return {
+    schemaVersion: 1,
+    nodes: [
+      { id: 'grad', type: 'gradient', x: 0, y: 0, params: { angle: 0, scale: 1 } },
+      {
+        id: 'ramp',
+        type: 'color-ramp',
+        x: 150,
+        y: 0,
+        params: { low: '#000000', high: '#ffffff', midpoint: 0.5 },
+      },
+      { id: 'out', type: 'material-output', x: 300, y: 0, params: {} },
+    ],
+    connections: [
+      { id: 'c1', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'ramp', portId: 'in' } },
+      { id: 'c2', from: { nodeId: 'ramp', portId: 'out' }, to: { nodeId: 'out', portId: 'baseColor' } },
+    ],
+    exportSettings: { resolution, format: 'jpg', jpgQuality: 0.9 },
+  }
+}
+
+interface FakeTexture {
+  descriptor: { size: number[]; format: string; usage: number }
+  createView: ReturnType<typeof vi.fn>
+  destroy: ReturnType<typeof vi.fn>
+}
+
+interface FakeBuffer {
+  descriptor: { size: number; usage: number }
+  destroy: ReturnType<typeof vi.fn>
+  mapAsync: ReturnType<typeof vi.fn>
+  getMappedRange: ReturnType<typeof vi.fn>
+  unmap: ReturnType<typeof vi.fn>
+}
+
+function fakeSphereEnv(options: { maxTextureDimension2D?: number; pixelPattern?: number[] } = {}) {
+  const pattern = options.pixelPattern ?? [10, 20, 30, 255]
+  const createdTextures: FakeTexture[] = []
+  const createdBuffers: FakeBuffer[] = []
+  const queue = {
+    writeTexture: vi.fn(),
+    writeBuffer: vi.fn(),
+    submit: vi.fn(),
+  }
+  const pipeline = { getBindGroupLayout: vi.fn(() => ({})) }
+  const pass = {
+    setPipeline: vi.fn(),
+    setBindGroup: vi.fn(),
+    draw: vi.fn(),
+    end: vi.fn(),
+  }
+  const copyTextureToBuffer = vi.fn()
+  const encoder = {
+    beginRenderPass: vi.fn(() => pass),
+    copyTextureToBuffer,
+    finish: vi.fn(() => 'commands'),
+  }
+  const device = {
+    limits: { maxTextureDimension2D: options.maxTextureDimension2D ?? 4096 },
+    queue,
+    createBuffer: vi.fn((descriptor: { size: number; usage: number }) => {
+      const mappedArray = new Uint8Array(descriptor.size)
+      for (let index = 0; index < mappedArray.length; index += 4) {
+        mappedArray[index] = pattern[0]
+        mappedArray[index + 1] = pattern[1]
+        mappedArray[index + 2] = pattern[2]
+        mappedArray[index + 3] = pattern[3]
+      }
+      const buffer: FakeBuffer = {
+        descriptor,
+        destroy: vi.fn(),
+        mapAsync: vi.fn(async () => undefined),
+        getMappedRange: vi.fn(() => mappedArray.buffer),
+        unmap: vi.fn(),
+      }
+      createdBuffers.push(buffer)
+      return buffer
+    }),
+    createSampler: vi.fn(() => ({})),
+    createTexture: vi.fn((descriptor: { size: number[]; format: string; usage: number }) => {
+      const texture: FakeTexture = {
+        descriptor,
+        createView: vi.fn(() => ({ viewOf: descriptor })),
+        destroy: vi.fn(),
+      }
+      createdTextures.push(texture)
+      return texture
+    }),
+    createShaderModule: vi.fn(() => ({})),
+    createRenderPipelineAsync: vi.fn(async () => pipeline),
+    createBindGroup: vi.fn(() => ({})),
+    createCommandEncoder: vi.fn(() => encoder),
+    destroy: vi.fn(),
+  }
+  const adapter = { requestDevice: vi.fn(async () => device) }
+  const gpu = {
+    requestAdapter: vi.fn(async () => adapter),
+  } as unknown as GPU
+  return {
+    gpu,
+    device,
+    queue,
+    encoder,
+    createdTextures,
+    createdBuffers,
+    copyTextureToBuffer,
+  }
+}
+
+describe('SphereMapRenderer WebGPU map generation', () => {
+  it('fails with an actionable error when WebGPU is unavailable or has no adapter', async () => {
+    await expect(SphereMapRenderer.create({ gpu: null })).rejects.toThrow(
+      /does not fall back to WebGL for map generation/,
+    )
+    const gpu = {
+      requestAdapter: vi.fn(async () => null),
+    } as unknown as GPU
+    await expect(SphereMapRenderer.create({ gpu })).rejects.toThrow(/No WebGPU adapter/)
+  })
+
+  it('renders connected maps at the target resolution, downsamples for readback and fills defaults', async () => {
+    const env = fakeSphereEnv({ maxTextureDimension2D: 4096 })
+    const renderer = await SphereMapRenderer.create({ gpu: env.gpu })
+    const result = await renderer.renderSphereMaps(makeProject('2k'), null)
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.resolution).toBe(2048)
+    expect(result.width).toBe(SPHERE_PREVIEW_MAP_SIZE)
+    expect(result.height).toBe(SPHERE_PREVIEW_MAP_SIZE)
+    expect(result.maps.baseColor.width).toBe(SPHERE_PREVIEW_MAP_SIZE)
+    expect(result.maps.baseColor.pixels).toHaveLength(
+      SPHERE_PREVIEW_MAP_SIZE * SPHERE_PREVIEW_MAP_SIZE * 4,
+    )
+    expect([...result.maps.baseColor.pixels.slice(0, 4)]).toEqual([10, 20, 30, 255])
+    expect([...result.maps.normal.pixels.slice(0, 4)]).toEqual([128, 128, 255, 255])
+    expect([...result.maps.roughness.pixels.slice(0, 4)]).toEqual([128, 128, 128, 255])
+    expect([...result.maps.metalness.pixels.slice(0, 4)]).toEqual([0, 0, 0, 255])
+    expect([...result.maps.ao.pixels.slice(0, 4)]).toEqual([255, 255, 255, 255])
+
+    expect(
+      env.createdTextures.some(
+        (texture) =>
+          texture.descriptor.format === 'rgba8unorm' &&
+          texture.descriptor.size[0] === 2048 &&
+          texture.descriptor.size[1] === 2048,
+      ),
+    ).toBe(true)
+    expect(
+      env.createdTextures.some(
+        (texture) =>
+          texture.descriptor.format === 'rgba8unorm' &&
+          texture.descriptor.size[0] === SPHERE_PREVIEW_MAP_SIZE &&
+          texture.descriptor.size[1] === SPHERE_PREVIEW_MAP_SIZE &&
+          (texture.descriptor.usage & 1) !== 0,
+      ),
+    ).toBe(true)
+    expect(env.copyTextureToBuffer).toHaveBeenCalledTimes(1)
+    renderer.dispose()
+  })
+
+  it('falls back to 1024 when a 4k target exceeds the device texture limit', async () => {
+    const env = fakeSphereEnv({ maxTextureDimension2D: 2048 })
+    const renderer = await SphereMapRenderer.create({ gpu: env.gpu })
+    const result = await renderer.renderSphereMaps(makeProject('4k'), null)
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.resolution).toBe(1024)
+    expect(
+      env.createdTextures.some(
+        (texture) => texture.descriptor.format === 'rgba8unorm' && texture.descriptor.size[0] === 1024,
+      ),
+    ).toBe(true)
+    expect(
+      env.createdTextures.some(
+        (texture) => texture.descriptor.format === 'rgba8unorm' && texture.descriptor.size[0] === 4096,
+      ),
+    ).toBe(false)
+    renderer.dispose()
+  })
+
+  it('returns an actionable error when 1024 is unsupported', async () => {
+    const env = fakeSphereEnv({ maxTextureDimension2D: 512 })
+    const renderer = await SphereMapRenderer.create({ gpu: env.gpu })
+    const result = await renderer.renderSphereMaps(makeProject('1k'), null)
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toMatch(/1024x1024/)
+    expect(result.error).toMatch(/does not lower the sphere map resolution or move map generation off WebGPU/)
+    expect(
+      env.createdTextures.some(
+        (texture) => texture.descriptor.format === 'rgba8unorm' && texture.descriptor.size[0] === 1024,
+      ),
+    ).toBe(false)
+    renderer.dispose()
+  })
+
+  it('reuses preview maps for orbit-only updates and regenerates on project or resolution changes', async () => {
+    const env = fakeSphereEnv({ maxTextureDimension2D: 4096 })
+    const renderer = await SphereMapRenderer.create({ gpu: env.gpu })
+    const project = makeProject('1k')
+    const first = await renderer.renderSphereMaps(project, null, { yaw: 0, pitch: 0 })
+    expect(first.ok).toBe(true)
+
+    const texturesAfterFirst = env.device.createTexture.mock.calls.length
+    const buffersAfterFirst = env.device.createBuffer.mock.calls.length
+    const submitsAfterFirst = env.queue.submit.mock.calls.length
+
+    const orbited = await renderer.renderSphereMaps(project, null, { yaw: 0.5, pitch: 0.2 })
+    expect(orbited.ok).toBe(true)
+    expect(env.device.createTexture.mock.calls.length).toBe(texturesAfterFirst)
+    expect(env.device.createBuffer.mock.calls.length).toBe(buffersAfterFirst)
+    expect(env.queue.submit.mock.calls.length).toBe(submitsAfterFirst)
+
+    const edited = makeProject('1k')
+    edited.nodes[0].params.angle = 45
+    await renderer.renderSphereMaps(edited, null)
+    expect(env.device.createTexture.mock.calls.length).toBeGreaterThan(texturesAfterFirst)
+
+    const texturesAfterEdit = env.device.createTexture.mock.calls.length
+    await renderer.renderSphereMaps(makeProject('2k'), null)
+    expect(env.device.createTexture.mock.calls.length).toBeGreaterThan(texturesAfterEdit)
+    renderer.dispose()
+  })
+
+  it('disposes textures, buffers and the device', async () => {
+    const env = fakeSphereEnv()
+    const renderer = await SphereMapRenderer.create({ gpu: env.gpu })
+    const result = await renderer.renderSphereMaps(makeProject('1k'), null)
+    expect(result.ok).toBe(true)
+    renderer.dispose()
+
+    expect(env.createdTextures.length).toBeGreaterThan(0)
+    for (const texture of env.createdTextures) {
+      expect(texture.destroy).toHaveBeenCalled()
+    }
+    expect(env.createdBuffers.length).toBeGreaterThan(0)
+    for (const buffer of env.createdBuffers) {
+      expect(buffer.destroy).toHaveBeenCalled()
+    }
+    expect(env.device.destroy).toHaveBeenCalled()
+    renderer.dispose()
+    expect(env.device.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports graph validation and map generation failures without throwing', async () => {
+    const env = fakeSphereEnv()
+    const renderer = await SphereMapRenderer.create({ gpu: env.gpu })
+    const invalid: MaterialProject = {
+      schemaVersion: 1,
+      nodes: [{ id: 'out', type: 'material-output', x: 0, y: 0, params: {} }],
+      connections: [],
+      exportSettings: { resolution: '1k', format: 'jpg', jpgQuality: 0.9 },
+    }
+    const validation = await renderer.renderSphereMaps(invalid, null)
+    expect(validation.ok).toBe(false)
+    if (!validation.ok) expect(validation.error).toMatch(/^Graph validation failed:/)
+
+    const missingWorkspace: MaterialProject = {
+      schemaVersion: 1,
+      nodes: [
+        { id: 'mat', type: 'material', x: 0, y: 0, params: { folder: '/rocks' } },
+        { id: 'out', type: 'material-output', x: 300, y: 0, params: {} },
+      ],
+      connections: [
+        {
+          id: 'c1',
+          from: { nodeId: 'mat', portId: 'diffuse' },
+          to: { nodeId: 'out', portId: 'baseColor' },
+        },
+      ],
+      exportSettings: { resolution: '1k', format: 'jpg', jpgQuality: 0.9 },
+    }
+    const generation = await renderer.renderSphereMaps(missingWorkspace, null)
+    expect(generation.ok).toBe(false)
+    if (!generation.ok) {
+      expect(generation.error).toMatch(/PBR sphere map generation failed/)
+      expect(generation.error).toMatch(/Workspace reader is unavailable/)
+    }
+    renderer.dispose()
+  })
+})

@@ -34,7 +34,7 @@ export function resolveSpherePreviewResolution(
   if (!Number.isFinite(maxTextureDimension2D) || maxTextureDimension2D < MIN_SPHERE_PREVIEW_SIZE) {
     return {
       ok: false,
-      error: `PBR sphere preview requires a WebGPU device that supports at least ${MIN_SPHERE_PREVIEW_SIZE}x${MIN_SPHERE_PREVIEW_SIZE} textures, but this device supports ${Number.isFinite(maxTextureDimension2D) ? `${maxTextureDimension2D}x${maxTextureDimension2D}` : 'an unknown size'}. Exo Material does not fall back to WebGL or a smaller preview target.`,
+      error: `PBR sphere preview requires a WebGPU device that supports at least ${MIN_SPHERE_PREVIEW_SIZE}x${MIN_SPHERE_PREVIEW_SIZE} textures, but this device supports ${Number.isFinite(maxTextureDimension2D) ? `${maxTextureDimension2D}x${maxTextureDimension2D}` : 'an unknown size'}. Exo Material does not lower the sphere map resolution or move map generation off WebGPU.`,
     }
   }
   if (requested <= maxTextureDimension2D) {

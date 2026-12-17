@@ -245,13 +245,13 @@ export async function loadBundledHdri(fetchImpl: typeof fetch = fetch): Promise<
     response = await fetchImpl(BUNDLED_HDRI_URL)
   } catch (error) {
     throw new Error(
-      `Bundled HDRI asset could not be loaded from ${BUNDLED_HDRI_URL}: ${error instanceof Error ? error.message : String(error)}. Exo Material requires its bundled environment map and does not fall back to WebGL.`,
+      `Bundled HDRI asset could not be loaded from ${BUNDLED_HDRI_URL}: ${error instanceof Error ? error.message : String(error)}. Exo Material requires its bundled environment map and does not fetch a remote environment map at runtime.`,
       { cause: error },
     )
   }
   if (!response.ok) {
     throw new Error(
-      `Bundled HDRI asset could not be loaded from ${BUNDLED_HDRI_URL} (HTTP ${response.status}). Exo Material requires its bundled environment map and does not fall back to WebGL.`,
+      `Bundled HDRI asset could not be loaded from ${BUNDLED_HDRI_URL} (HTTP ${response.status}). Exo Material requires its bundled environment map and does not fetch a remote environment map at runtime.`,
     )
   }
   try {

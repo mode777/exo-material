@@ -15,6 +15,10 @@ scripts/factory/  deterministic checks and factory automation scripts
 ref/              reference material metadata
 ```
 
+## Rendering boundary
+
+WebGPU is mandatory for node shader evaluation, PBR map generation, 2D map previews, and export map rendering, with an actionable unsupported state and no fallback backend. The final PBR sphere display layer is presentation only and uses a standard PBR rendering library (`three.js` with `WebGLRenderer` and a metallic-roughness material); it is not a fallback for map generation, 2D previews, or export. The sphere display is fed by WebGPU-generated PBR maps and lit by the bundled local Poly Haven HDRI converted to a prefiltered environment map, with no runtime HDRI network fetch. Dragging orbits the sphere/material orientation while the camera and HDRI environment stay fixed in world space.
+
 ## Commands
 
 ```bash
@@ -62,7 +66,7 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 7. In the panel, verify it shows the 2D map preview, PBR sphere preview, graph validation, export settings, and export controls, and does **not** show a connections list/removal UI or any WebGPU probe canvas, adapter name, vendor, architecture, or device details.
 8. Edit the graph without saving and verify the panel's map preview, sphere preview, validation, and export source data update to the live unsaved editor buffer. Switch to another material tab or another surface and verify the panel follows the new active editor or shows the "No active material editor" state with no material sections.
 9. Change resolution, format, or JPG quality in the panel's export settings and verify the active editor tab becomes dirty through the normal edit path and Save persists the change. Start an export from the panel and verify it writes maps and `metadata.json` through workspace files using the live project state without changing the project content or dirty state.
-10. Verify the PBR sphere preview renders at the project export resolution target (1k = 1024, 2k = 2048, 4k = 4096) or falls back to 1024 when the WebGPU device limit cannot support the requested size; an unsupported 1024 target shows an actionable error with no WebGL fallback. Verify it is lit by the bundled Poly Haven 1k HDRI asset (`kloppenheim_02_1k.hdr`, no runtime network fetch), orbits on primary-pointer drag, stops on release/cancel, and keeps the project content and dirty state unchanged while orbiting. The 2D map preview stays at 256x256.
+10. Verify the PBR sphere preview generates its maps on WebGPU at the project export resolution target (1k = 1024, 2k = 2048, 4k = 4096) or falls back to 1024 when the WebGPU device limit cannot support the requested size; an unsupported 1024 target shows an actionable error without lowering resolution or moving map generation off WebGPU. Verify the sphere display uses the standard library PBR preview with the bundled Poly Haven 1k HDRI asset (`kloppenheim_02_1k.hdr`, prefiltered with no runtime network fetch); drag orbits only the sphere/material orientation while the camera and HDRI environment remain fixed, stops on release/cancel, and keeps the project content and dirty state unchanged while orbiting. The 2D map preview stays at 256x256 on WebGPU.
 
 ### Manual shell verification checklist (when the Exo shell is unavailable)
 
@@ -71,7 +75,7 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 - [ ] The panel page connects in `view` mode, follows `followTheme`, and renders from `panel.html`.
 - [ ] Connections and WebGPU diagnostics are absent while WebGPU errors from previews or export remain visible and actionable.
 - [ ] Unsaved graph edits and export-settings commands synchronize between editor and panel; panel export does not dirty the project.
-- [ ] The sphere is HDRI-lit, orbitable by pointer drag, uses the target/fallback resolution, and never falls back to WebGL.
+- [ ] The sphere display is a library-based PBR preview lit by the fixed bundled HDRI, orbitable by pointer drag without rotating the environment, uses WebGPU map generation at the target/fallback resolution, and WebGPU map generation never falls back to another backend.
 
 ## Deploy
 
