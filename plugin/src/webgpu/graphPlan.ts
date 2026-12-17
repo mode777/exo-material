@@ -1,16 +1,14 @@
+import { getNodeDefinition, getNodeRegistration } from '../framework/nodeRegistry'
 import {
-  PBR_MAPS,
-  PBR_MAP_LABELS,
-  getNodeDefinition,
-  isPbrMap,
-  type PbrMap,
-} from '../graph/catalog'
+  findOutputNode,
+  getOutputNodeDefinition,
+  getOutputNodeDefinitionForProject,
+} from '../framework/outputNode'
 import { validateProject } from '../graph/validate'
 import type { MaterialProject, GraphConnection, GraphNode, ParamValues } from '../graph/types'
-import { PREVIEW_NODE_TYPES } from './shaderGen'
+import { isPbrMap, type PbrMap } from '../graph/catalog'
 
 export const PREVIEW_SIZE = 256
-export const SOURCE_NODE_TYPES = new Set(['image', 'material'])
 
 export interface PreviewStep {
   nodeId: string
@@ -40,7 +38,7 @@ export function textureKey(nodeId: string, portId: string): string {
 }
 
 export function findMaterialOutput(project: MaterialProject): GraphNode | undefined {
-  return project.nodes.find((node) => node.type === 'material-output')
+  return findOutputNode(project)
 }
 
 export function getMaterialOutputConnection(
@@ -55,22 +53,30 @@ export function getMaterialOutputConnection(
 }
 
 export function getPreviewMapOutputs(project: MaterialProject): PreviewMapOption[] {
-  const outputNodes = project.nodes.filter((node) => node.type === 'material-output')
+  const outputNodes = project.nodes.filter(
+    (node) => Boolean(getNodeDefinition(node.type)?.outputNode),
+  )
   if (outputNodes.length === 0) return []
+  const outputDefinition = getOutputNodeDefinitionForProject(project)
+  if (!outputDefinition) return []
   const outputIds = new Set(outputNodes.map((node) => node.id))
   const connectedPorts = new Set(
     project.connections
       .filter((connection) => outputIds.has(connection.to.nodeId))
       .map((connection) => connection.to.portId),
   )
-  return PBR_MAPS.filter((map) => connectedPorts.has(map)).map((map) => ({
-    map,
-    label: PBR_MAP_LABELS[map],
-  }))
+  return outputDefinition.inputs
+    .filter((port) => connectedPorts.has(port.id))
+    .map((port) => ({ map: port.id, label: port.label }))
 }
 
 function findNode(project: MaterialProject, nodeId: string): GraphNode | undefined {
   return project.nodes.find((node) => node.id === nodeId)
+}
+
+function missingOutputNodeMessage(): string {
+  const outputDefinition = getOutputNodeDefinition()
+  return outputDefinition ? `Graph has no ${outputDefinition.label} node.` : 'Graph has no output node.'
 }
 
 export function buildPreviewPlan(
@@ -92,14 +98,16 @@ export function buildPreviewPlan(
 
   const outputNode = findMaterialOutput(project)
   if (!outputNode) {
-    return { ok: false, error: 'Graph has no Material Output node.' }
+    return { ok: false, error: missingOutputNodeMessage() }
   }
+  const outputDefinition = getOutputNodeDefinitionForProject(project)
   const incoming = getMaterialOutputConnection(project, map, outputNode)
   if (!incoming) {
-    if (map === 'baseColor') {
+    const slot = outputDefinition?.inputs.find((port) => port.id === map)
+    if (slot && !slot.optional && outputDefinition) {
       return {
         ok: false,
-        error: `Material Output node "${outputNode.id}" has no connected Base Color / Diffuse input.`,
+        error: `${outputDefinition.label} node "${outputNode.id}" has no connected ${slot.label} input.`,
       }
     }
     return {
@@ -128,7 +136,8 @@ export function buildPreviewPlan(
     if (!node) return { error: `Node "${nodeId}" does not exist.` }
     const definition = getNodeDefinition(node.type)
     if (!definition) return { error: `Unknown node type "${node.type}".` }
-    if (!SOURCE_NODE_TYPES.has(node.type) && !PREVIEW_NODE_TYPES.has(node.type)) {
+    const registration = getNodeRegistration(node.type)
+    if (!registration || (!registration.source && !registration.shader)) {
       return { error: `Node "${node.id}" (${definition.label}) is not supported by the preview renderer.` }
     }
     if (!definition.outputs.some((port) => port.id === portId)) {

@@ -1,3 +1,4 @@
+import { listNodeDefinitions } from '../framework/nodeRegistry'
 import { findPort, getNodeDefinition } from './catalog'
 import type {
   GraphConnection,
@@ -181,7 +182,7 @@ export function validateProject(project: MaterialProject): ValidationIssue[] {
   }
 
   const nodeIds = new Set<string>()
-  let materialOutputCount = 0
+  let outputNodeCount = 0
 
   for (const node of project.nodes) {
     if (nodeIds.has(node.id)) {
@@ -210,21 +211,30 @@ export function validateProject(project: MaterialProject): ValidationIssue[] {
       })
     }
 
-    if (node.type === 'material-output') {
-      materialOutputCount += 1
-      if (materialOutputCount > 1) {
+    if (definition.outputNode) {
+      outputNodeCount += 1
+      if (definition.outputNode.singleton && outputNodeCount > 1) {
         add(
           'error',
-          'duplicate-material-output',
-          `Duplicate Material Output node "${node.id}"; a graph may contain only one Material Output node.`,
+          definition.outputNode.duplicateCode,
+          `Duplicate ${definition.label} node "${node.id}"; a graph may contain only one ${definition.label} node.`,
           { nodeId: node.id },
         )
       }
     }
   }
 
-  if (materialOutputCount === 0) {
-    add('error', 'missing-material-output', 'Graph has no Material Output node.')
+  if (outputNodeCount === 0) {
+    const outputDefinition = listNodeDefinitions().find((definition) => definition.outputNode)
+    if (outputDefinition?.outputNode) {
+      add(
+        'error',
+        outputDefinition.outputNode.missingCode,
+        `Graph has no ${outputDefinition.label} node.`,
+      )
+    } else {
+      add('error', 'missing-output-node', 'Graph has no output node.')
+    }
   }
 
   const connectionIds = new Set<string>()

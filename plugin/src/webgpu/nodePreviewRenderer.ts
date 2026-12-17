@@ -1,3 +1,4 @@
+import { getNodeRegistration } from '../framework/nodeRegistry'
 import type { MaterialProject } from '../graph/types'
 import type { PreviewStep } from './graphPlan'
 import { composeNodePreviewImages } from './nodePreviewComposite'
@@ -5,13 +6,8 @@ import { NODE_PREVIEW_SIZE, buildNodePreviewPlan } from './nodePreviewPlan'
 import { generateNodeShader, generateSourceShader } from './shaderGen'
 import {
   imageMimeType,
-  isMaterialOutputPort,
-  joinWorkspacePath,
-  parseMaterialMetadataText,
-  resolveMaterialOutput,
   type ImageChannel,
   type PreviewWorkspaceReader,
-  type ResolvedImageSource,
 } from './workspaceSources'
 
 export interface NodePreviewImage {
@@ -282,8 +278,14 @@ export class NodePreviewRenderer implements NodePreviewEngine {
     sampler: GPUSampler,
     fallbackView: GPUTextureView,
   ): Promise<void> {
-    if (step.nodeType === 'image' || step.nodeType === 'material') {
-      const source = await this.resolveStepSource(step, workspace)
+    const registration = getNodeRegistration(step.nodeType)
+    if (registration?.source) {
+      const source = await registration.source({
+        nodeId: step.nodeId,
+        portId: step.portId,
+        params: step.params,
+        workspace,
+      })
       const sourceTexture = await this.loadSourceTexture(device, source.path, workspace)
       const target = this.createStepTexture(
         device,
@@ -376,47 +378,6 @@ export class NodePreviewRenderer implements NodePreviewEngine {
     pass.setBindGroup(0, bindGroup)
     pass.draw(3)
     pass.end()
-  }
-
-  private async resolveStepSource(
-    step: PreviewStep,
-    workspace: PreviewWorkspaceReader | null,
-  ): Promise<ResolvedImageSource> {
-    if (step.nodeType === 'image') {
-      const path = typeof step.params.path === 'string' ? step.params.path.trim() : ''
-      if (!path) throw new Error(`Image Input node "${step.nodeId}" has an empty image path.`)
-      return { path }
-    }
-    if (step.nodeType === 'material') {
-      if (!workspace) throw new Error('Workspace reader is unavailable for Material Input nodes.')
-      const folder = typeof step.params.folder === 'string' ? step.params.folder.trim() : ''
-      if (!folder) {
-        throw new Error(`Material Input node "${step.nodeId}" has an empty material folder path.`)
-      }
-      const outputPort = step.portId
-      if (!isMaterialOutputPort(outputPort)) {
-        throw new Error(
-          `Material Input node "${step.nodeId}" has an unknown output port "${outputPort}".`,
-        )
-      }
-      const metadataPath = joinWorkspacePath(folder, 'metadata.json')
-      let text: string
-      try {
-        text = (await workspace.readText(metadataPath)).text
-      } catch (error) {
-        throw new Error(`Could not read "${metadataPath}": ${messageOf(error)}`, { cause: error })
-      }
-      const parsed = parseMaterialMetadataText(text)
-      if (!parsed.ok) {
-        throw new Error(`Material Input node "${step.nodeId}": ${parsed.error}`)
-      }
-      const resolved = resolveMaterialOutput(parsed.metadata, folder, outputPort)
-      if (!resolved.ok) {
-        throw new Error(`Material Input node "${step.nodeId}": ${resolved.error}`)
-      }
-      return resolved.source
-    }
-    throw new Error(`Node type "${step.nodeType}" is not a workspace source.`)
   }
 
   private async loadSourceTexture(

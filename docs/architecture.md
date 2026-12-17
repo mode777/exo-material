@@ -1,0 +1,215 @@
+# Node Architecture
+
+Exo Material keeps the framework unaware of built-in node types. Nodes are
+self-registering extensions that depend on framework contracts and generic
+utilities; framework modules never import node modules or hardcode built-in
+node type identifiers.
+
+## Framework and node boundary
+
+- **Framework**: production source under `plugin/src/` outside `plugin/src/nodes/*`
+  and the composition roots. It owns the project schema, validation, planning,
+  WebGPU pipelines, rendering, export, shell integration, and generic UI.
+- **Node bundle**: `plugin/src/nodes/**`. Every built-in node lives here,
+  including Image Input, Material Input, and Material Output. Material-only
+  helpers (Poly Haven metadata parsing, ARM channel resolution, material folder
+  picker validation) also live in the bundle because they implement Material
+  Input behavior.
+- **Composition roots**: `plugin/src/editor.tsx` and `plugin/src/panel.tsx` may
+  import both framework modules and the node bundle so startup can compose
+  them. They contain no node-specific logic.
+
+Framework shared contracts live in:
+
+- `plugin/src/framework/nodeContract.ts`: `NodeRegistration`, capability/port/action
+  metadata types, shader/source/action hook interfaces, and workspace services.
+- `plugin/src/framework/nodeRegistry.ts`: active registry, `registerNode`,
+  `getNodeRegistration`, `getNodeDefinition`, `listNodeDefinitions`, and
+  isolated/reset registry helpers for tests.
+- `plugin/src/framework/nodeUtils.ts`: generic parameter and path helpers shared
+  by nodes.
+- `plugin/src/framework/workspacePicker.ts`: generic shell picker error mapping
+  and file-selection helper consumed by parameter action handlers.
+- `plugin/src/framework/outputNode.ts`: generic output-node and output-slot
+  discovery consumed by project defaults, validation, preview, sphere, and
+  export code.
+- `plugin/src/framework/nodeChunkValidation.ts`: pure production-build chunk
+  validation used by the Vite build assertion.
+
+## Dependency rules
+
+1. Framework production modules must not import anything under `plugin/src/nodes/`.
+2. Framework production modules must not hardcode built-in node type identifiers
+   in comparisons, call arguments, switch cases, or node registrations. Category
+   declarations may use identifiers that collide with a node type (for example
+   `math`); those locations are explicitly allowlisted by the architecture test.
+3. Node modules may import each other under `plugin/src/nodes/`, the permitted
+   framework contract/utility modules (`framework/nodeContract`,
+   `framework/nodeRegistry`, `framework/nodeUtils`, `framework/workspacePicker`),
+   and no other framework internals or external packages.
+4. Consumers resolve definitions and behavior from the registry at operation
+   time; they do not cache a built-in node list at import time.
+5. `plugin/src/architecture.test.ts` enforces these rules with the TypeScript
+   parser and includes negative fixtures for the scanner.
+
+## Registration lifecycle and extension contract
+
+Opening the node bundle runs each node module's top-level `registerNode(...)`
+call. `registerNode` validates that the registration has a non-empty definition
+type, rejects duplicate type IDs with an actionable error without overwriting the
+existing registration, and preserves insertion order.
+
+```ts
+import type { NodeRegistration } from '../framework/nodeContract'
+import { registerNode } from '../framework/nodeRegistry'
+
+const registration: NodeRegistration = {
+  definition: {
+    type: 'example',
+    label: 'Example',
+    category: 'generator',
+    description: 'Example node.',
+    inputs: [],
+    outputs: [{ id: 'out', label: 'Output', kind: 'gray' }],
+    params: [
+      { key: 'scale', label: 'Scale', type: 'number', defaultValue: 8 },
+    ],
+  },
+  shader: ({ params, portId, resolution }) => {
+    // Return the node's WGSL fragment body and packed uniform buffer.
+    // The framework owns the vertex shader, Params uniform struct, texture
+    // declarations, bind groups, and render pipelines.
+    return {
+      fragmentBody: '@fragment fn fs(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(1.0); }',
+      uniforms: new Float32Array(16),
+    }
+  },
+  source: async ({ nodeId, portId, params, workspace }) => ({
+    path: '/workspace/image.png',
+    channel: 'r',
+  }),
+  paramActions: {
+    choose: async ({ node, param, services }) => {
+      const selected = services.requestFiles
+        ? await services.requestFiles({ multiple: false })
+        : []
+      if (selected.length === 0) return { status: 'cancelled' }
+      void node
+      void param
+      return { status: 'selected', patch: { folder: selected[0] } }
+    },
+  },
+}
+
+registerNode(registration)
+```
+
+A registration includes:
+
+- **`definition`**: the existing `NodeDefinition` metadata (type, label,
+  category, description, inputs, outputs, params, and optional output-node
+  capability). Framework catalog, validation, and editor menus read this through
+  the registry.
+- **`shader`** (optional): receives `{ params, portId, resolution }` and returns
+  `{ fragmentBody, uniforms }`. The framework wraps the fragment with its common
+  vertex shader, `Params` uniform struct, texture declarations, and pipeline
+  dispatch.
+- **`source`** (optional): receives `{ nodeId, portId, params, workspace }`,
+  where `workspace` is the framework workspace text-reader contract, and returns
+  `{ path, channel? }` for a leaf workspace image source. The framework keeps
+  image reading, MIME detection, decoding, texture upload, channel selection, and
+  rendering.
+- **`paramActions`** (optional): keyed handlers referenced by
+  `ParamDefinition.action`. The framework renders a generic action button and
+  invokes the handler with framework-provided workspace picker and text-reader
+  services. A handler returns `{ status: 'selected', patch }`,
+  `{ status: 'cancelled' }`, or `{ status: 'error', error }`.
+
+A node is evaluable when its registration has a `source` or `shader` hook and
+the requested output port exists. Otherwise planning reports the existing
+unsupported-node error without rendering.
+
+## Output-node capabilities and port metadata
+
+Output-node behavior is capability-driven. A definition declares
+`outputNode`:
+
+```ts
+outputNode: {
+  singleton: true,
+  defaultOnBlank: { x: 320, y: 60 },
+  missingCode: 'missing-material-output',
+  duplicateCode: 'duplicate-material-output',
+}
+```
+
+Ordered output slots come from the definition's input ports. Port metadata adds:
+
+- `defaultRgba?: readonly [number, number, number, number]` for unconnected
+  default pixels in preview, sphere, and export paths.
+- `exportSuffix?: string` for exported map filenames and metadata.
+- `pbrChannel?: 'baseColor' | 'normal' | 'roughness' | 'metalness' | 'ao' | 'height'`
+  for PBR rendering roles such as sphere channel selection.
+
+Material Output's definition carries all six existing slots, labels, kinds,
+optional flags, default RGBA values, export suffixes, PBR channel roles, and the
+existing blank-project placement and validation codes. Project defaults
+(`createEmptyProject`), validation cardinality/errors, preview labels/options,
+sphere channel selection, unconnected default pixels, export filenames,
+metadata keys/labels, and export iteration all read from the registered output
+definition rather than switching on a built-in type. If no output capability is
+registered, generic missing-output validation and preview/export errors apply.
+
+## Node bundle build and startup loading
+
+All modules under `plugin/src/nodes/` are grouped into a separate Vite `nodes`
+chunk via `build.rollupOptions.output.manualChunks` in `plugin/vite.config.ts`.
+`plugin/src/editor.tsx` and `plugin/src/panel.tsx` statically import
+`./nodes` at the top of their module before framework startup, so ES module
+evaluation registers every built-in node before project parsing, validation,
+catalog rendering, preview rendering, or export begins.
+
+The plugin is internal to the build: the node bundle ships inside the plugin
+output and is served from the plugin's own build assets at startup. There is no
+runtime discovery or loading of external node bundles.
+
+A small Vite build-time assertion plugin runs `validateNodeChunkBundle` against
+the emitted chunks. `npm run build` fails if the separate node chunk is missing,
+if built-in node modules are bundled into an entry or split across chunks, if an
+expected built-in node module is absent from the node chunk, or if the editor or
+panel entry does not load the node chunk.
+
+## Adding a node
+
+1. Create a module under `plugin/src/nodes/` (for example
+   `plugin/src/nodes/myNode.ts`) that defines a `NodeRegistration` and calls
+   `registerNode(registration)` at module scope.
+2. Declare the catalog definition in the registration: unique `type`, `label`,
+   `category`, `description`, typed `inputs`/`outputs`, and `params` with
+   defaults. Use generic metadata fields (`defaultRgba`, `exportSuffix`,
+   `pbrChannel`, `action`, `outputNode`) instead of framework switches when the
+   node needs framework behavior.
+3. Provide behavior through the contract hooks: a `shader` hook for WGSL fragment
+   generation and uniform packing, a `source` hook for workspace leaf sources, or
+   `paramActions` for parameter picker actions. Import only permitted framework
+   contracts/utilities and sibling node modules.
+4. Add a side-effect import for the new module to `plugin/src/nodes/index.ts` in
+   the desired catalog order. No framework file should need edits to recognize or
+   evaluate the node.
+5. Add tests covering the registered definition, hook behavior, and any
+   capability metadata. Existing architecture and bundle tests will cover the
+   new module's boundary and production chunk placement.
+6. Run the repository checks:
+
+```bash
+bash scripts/factory/checks.sh
+# or individually:
+npm test
+npm run lint
+npm run typecheck
+npm run build
+```
+
+`bash scripts/factory/checks.sh` runs `npm test`, `npm run lint`,
+`npm run typecheck`, and the production build (`tsc --noEmit && vite build`),
+including the node chunk assertion.

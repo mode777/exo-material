@@ -13,7 +13,13 @@ scripts/factory/  deterministic checks and factory automation scripts
 .opencode/agents/ factory role agents
 .agents/skills/   project-scoped OpenSpec skills
 ref/              reference material metadata
+docs/             contributor architecture notes
 ```
+
+See [docs/architecture.md](docs/architecture.md) for the framework/node
+boundary, node registration contract, output-node capabilities, node bundle
+layout and startup loading, dependency rules, and the checklist for adding a
+node.
 
 ## Rendering boundary
 

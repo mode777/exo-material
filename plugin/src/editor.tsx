@@ -1,3 +1,4 @@
+import './nodes'
 import '@exo/plugin-sdk/theme.css'
 import './styles.css'
 import { connectBrowserPlugin } from '@exo/plugin-sdk/browser'

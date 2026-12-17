@@ -1,3 +1,4 @@
+import { getOutputSlotExportSuffix } from '../framework/outputNode'
 import type { PbrMap } from '../graph/catalog'
 import type { ExportFormat, ExportResolution } from '../graph/types'
 
@@ -5,15 +6,6 @@ export const EXPORT_RESOLUTION_PIXELS: Record<ExportResolution, number> = {
   '1k': 1024,
   '2k': 2048,
   '4k': 4096,
-}
-
-const MAP_SUFFIXES: Record<PbrMap, string> = {
-  baseColor: 'diff',
-  normal: 'nor_gl',
-  roughness: 'rough',
-  metalness: 'metal',
-  ao: 'ao',
-  height: 'disp',
 }
 
 function splitWorkspacePath(path: string): { directory: string; fileName: string } {
@@ -39,7 +31,7 @@ export function getExportFolderPath(projectPath: string): string {
 }
 
 export function getMapExportSuffix(map: PbrMap): string {
-  return MAP_SUFFIXES[map]
+  return getOutputSlotExportSuffix(map) ?? map
 }
 
 export function getMapExportFileName(
@@ -48,7 +40,7 @@ export function getMapExportFileName(
   resolution: ExportResolution,
   format: ExportFormat,
 ): string {
-  return `${baseName}_${MAP_SUFFIXES[map]}_${resolution}.${format}`
+  return `${baseName}_${getMapExportSuffix(map)}_${resolution}.${format}`
 }
 
 export function getMapExportPath(

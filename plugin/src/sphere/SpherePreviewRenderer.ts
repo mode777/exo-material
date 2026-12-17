@@ -24,12 +24,22 @@ import {
   WebGLRenderer,
   type Texture,
 } from 'three'
-import { DEFAULT_MAP_RGBA, PBR_MAPS, type PbrMap } from '../graph/catalog'
+import { getDefaultRgbaForChannel } from '../framework/outputNode'
+import type { PbrChannel } from '../graph/types'
 import { decodeRadianceHdr, encodeHalfRgba, loadBundledHdri } from '../webgpu/hdri'
 import { clampOrbitPitch, type SphereOrbit } from '../webgpu/pbrOrbit'
 import type { SphereMapImages, SphereMapPixels } from './types'
 
 export const SPHERE_DISPLAY_SIZE = 256
+
+const SPHERE_TEXTURE_CHANNELS: readonly PbrChannel[] = [
+  'baseColor',
+  'normal',
+  'roughness',
+  'metalness',
+  'ao',
+  'height',
+]
 
 export interface SphereDisplayRenderer {
   outputColorSpace: string
@@ -63,7 +73,7 @@ export interface SpherePreviewRendererOptions {
   loadHdri?: () => Promise<Uint8Array>
 }
 
-const MAP_COLOR_SPACES: Record<PbrMap, string> = {
+const MAP_COLOR_SPACES: Record<PbrChannel, string> = {
   baseColor: SRGBColorSpace,
   normal: NoColorSpace,
   roughness: NoColorSpace,
@@ -89,10 +99,12 @@ function defaultPmremFactory(renderer: SphereDisplayRenderer): SpherePmremGenera
   return new PMREMGenerator(renderer as unknown as WebGLRenderer)
 }
 
-function createMapTexture(map: PbrMap, image: SphereMapPixels | null): DataTexture {
+function createMapTexture(map: PbrChannel, image: SphereMapPixels | null): DataTexture {
   const width = image ? image.width : 1
   const height = image ? image.height : 1
-  const data = image ? new Uint8Array(image.pixels) : new Uint8Array(DEFAULT_MAP_RGBA[map])
+  const data = image
+    ? new Uint8Array(image.pixels)
+    : new Uint8Array(getDefaultRgbaForChannel(map))
   const texture = new DataTexture(data, width, height, RGBAFormat, UnsignedByteType)
   texture.colorSpace = MAP_COLOR_SPACES[map]
   texture.flipY = true
@@ -106,13 +118,13 @@ function createMapTexture(map: PbrMap, image: SphereMapPixels | null): DataTextu
   return texture
 }
 
-function createDefaultTextures(): Record<PbrMap, DataTexture> {
-  const textures = {} as Record<PbrMap, DataTexture>
-  for (const map of PBR_MAPS) textures[map] = createMapTexture(map, null)
+function createDefaultTextures(): Record<string, DataTexture> {
+  const textures: Record<string, DataTexture> = {}
+  for (const map of SPHERE_TEXTURE_CHANNELS) textures[map] = createMapTexture(map, null)
   return textures
 }
 
-function createSphereMaterial(textures: Record<PbrMap, DataTexture>): MeshStandardMaterial {
+function createSphereMaterial(textures: Record<string, DataTexture>): MeshStandardMaterial {
   const material = new MeshStandardMaterial({
     map: textures.baseColor,
     normalMap: textures.normal,
@@ -187,7 +199,7 @@ export class SpherePreviewRenderer {
     readonly mesh: Mesh,
     readonly geometry: SphereGeometry,
     readonly material: MeshStandardMaterial,
-    readonly textures: Record<PbrMap, DataTexture>,
+    readonly textures: Record<string, DataTexture>,
     hdrTexture: DataTexture,
     environmentTarget: SphereEnvironmentTarget,
   ) {
@@ -212,7 +224,7 @@ export class SpherePreviewRenderer {
 
     let geometry: SphereGeometry | null = null
     let material: MeshStandardMaterial | null = null
-    let textures: Record<PbrMap, DataTexture> | null = null
+    let textures: Record<string, DataTexture> | null = null
     let hdrTexture: DataTexture | null = null
     let environmentTarget: SphereEnvironmentTarget | null = null
     try {
@@ -278,7 +290,7 @@ export class SpherePreviewRenderer {
 
   setMaps(maps: SphereMapImages): void {
     if (this.disposed) return
-    for (const map of PBR_MAPS) {
+    for (const map of SPHERE_TEXTURE_CHANNELS) {
       const previous = this.textures[map]
       const next = createMapTexture(map, maps[map] ?? null)
       this.textures[map] = next

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
-import { NODE_DEFINITIONS, getNodeDefinition } from '../graph/catalog'
+import type { ParamActionServices } from '../framework/nodeContract'
+import { getNodeDefinition, getNodeRegistration, listNodeDefinitions } from '../framework/nodeRegistry'
 import {
   addConnection,
   addNode,
@@ -11,7 +12,6 @@ import {
 } from '../graph/project'
 import type { MaterialProject, NodeCategory, ParamValue, PortRef } from '../graph/types'
 import { checkNewConnection } from '../graph/validate'
-import type { PickMaterialFolderResult } from '../materialPicker'
 import type {
   DebounceScheduler,
   NodePreviewState,
@@ -43,7 +43,7 @@ interface GraphEditorProps {
   onChange: (project: MaterialProject) => void
   selectedNodeId: string | null
   onSelectNode: (nodeId: string | null) => void
-  pickMaterialFolder?: () => Promise<PickMaterialFolderResult>
+  actionServices?: ParamActionServices | null
   workspace?: PreviewWorkspaceReader | null
   previewEngine?: NodePreviewEngine
   previewDebounceMs?: number
@@ -202,7 +202,7 @@ export function GraphEditor({
   onChange,
   selectedNodeId,
   onSelectNode,
-  pickMaterialFolder,
+  actionServices = null,
   workspace = null,
   previewEngine,
   previewDebounceMs,
@@ -217,8 +217,10 @@ export function GraphEditor({
   const addTriggerRefs = useRef<Partial<Record<NodeCategory, HTMLButtonElement | null>>>({})
   const [pending, setPending] = useState<PortRef | null>(null)
   const [message, setMessage] = useState<string | null>(null)
-  const [pickingNodeId, setPickingNodeId] = useState<string | null>(null)
-  const pickingRef = useRef<string | null>(null)
+  const [activeAction, setActiveAction] = useState<{ nodeId: string; paramKey: string } | null>(
+    null,
+  )
+  const actionRef = useRef<string | null>(null)
   const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null)
   const [portDrag, setPortDrag] = useState<ActivePortDrag | null>(null)
   const [dragPosition, setDragPosition] = useState<{ nodeId: string; x: number; y: number } | null>(
@@ -745,26 +747,36 @@ export function GraphEditor({
     onChange(updateNodeParams(project, nodeId, { [key]: value }))
   }
 
-  const handlePickMaterial = async (nodeId: string) => {
-    if (!pickMaterialFolder || pickingRef.current !== null) return
-    pickingRef.current = nodeId
-    setPickingNodeId(nodeId)
+  const handleParamAction = async (nodeId: string, paramKey: string) => {
+    if (!actionServices || actionRef.current !== null) return
+    const node = projectRef.current.nodes.find((candidate) => candidate.id === nodeId)
+    if (!node) return
+    const definition = getNodeDefinition(node.type)
+    const param = definition?.params.find((candidate) => candidate.key === paramKey)
+    const actionId = param?.action?.id
+    const handler =
+      actionId !== undefined ? getNodeRegistration(node.type)?.paramActions?.[actionId] : undefined
+    if (!param || !handler) return
+
+    const key = `${nodeId}:${paramKey}`
+    actionRef.current = key
+    setActiveAction({ nodeId, paramKey })
     setMessage(null)
     try {
-      const result = await pickMaterialFolder()
-      if (!projectRef.current.nodes.some((node) => node.id === nodeId)) return
-      if (result.status === 'selected') {
-        onChangeRef.current(updateNodeParams(projectRef.current, nodeId, { folder: result.folder }))
-      } else if (result.status === 'error') {
-        setMessage(result.error)
+      const outcome = await handler({ node, param, services: actionServices })
+      if (!projectRef.current.nodes.some((candidate) => candidate.id === nodeId)) return
+      if (outcome.status === 'selected') {
+        onChangeRef.current(updateNodeParams(projectRef.current, nodeId, outcome.patch))
+      } else if (outcome.status === 'error') {
+        setMessage(outcome.error)
       }
     } catch (error) {
       setMessage(
-        `Could not pick a material folder: ${error instanceof Error ? error.message : String(error)}`,
+        `Could not run ${param.action?.label ?? param.label}: ${error instanceof Error ? error.message : String(error)}`,
       )
     } finally {
-      pickingRef.current = null
-      setPickingNodeId(null)
+      actionRef.current = null
+      setActiveAction(null)
     }
   }
 
@@ -876,7 +888,7 @@ export function GraphEditor({
             const open = openCategory === category
             const menuId = `node-add-menu-${category}`
             const triggerId = `${menuId}-trigger`
-            const items = NODE_DEFINITIONS.filter(
+            const items = listNodeDefinitions().filter(
               (definition) => definition.category === category,
             )
             return (
@@ -1113,9 +1125,11 @@ export function GraphEditor({
               onPortMouseDown={(portId, direction, event) =>
                 handlePortMouseDown(node.id, portId, direction, event)
               }
-              pickingMaterial={pickingNodeId === node.id}
-              onPickMaterial={() => {
-                void handlePickMaterial(node.id)
+              activeParamKey={
+                activeAction?.nodeId === node.id ? activeAction.paramKey : null
+              }
+              onParamAction={(paramKey) => {
+                void handleParamAction(node.id, paramKey)
               }}
               preview={previewStates.get(node.id) ?? null}
             />

@@ -1,16 +1,13 @@
-import { DEFAULT_MAP_RGBA, type PbrMap } from '../graph/catalog'
+import { getNodeRegistration } from '../framework/nodeRegistry'
+import { getRegisteredOutputSlots } from '../framework/outputNode'
+import type { PbrMap } from '../graph/catalog'
 import type { MaterialProject } from '../graph/types'
 import { buildPreviewPlan, PREVIEW_SIZE, type PreviewPlan, type PreviewStep } from './graphPlan'
 import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
 import {
   imageMimeType,
-  isMaterialOutputPort,
-  joinWorkspacePath,
-  parseMaterialMetadataText,
-  resolveMaterialOutput,
   type ImageChannel,
   type PreviewWorkspaceReader,
-  type ResolvedImageSource,
 } from './workspaceSources'
 
 export type PreviewRenderResult = { ok: true } | { ok: false; error: string }
@@ -65,10 +62,7 @@ export class WebGpuPreviewRenderer {
   private readonly sampler: GPUSampler
   private readonly fallbackTexture: GPUTexture
   private readonly fallbackView: GPUTextureView
-  private readonly blackView: GPUTextureView
-  private readonly grayView: GPUTextureView
-  private readonly flatNormalView: GPUTextureView
-  private readonly defaultMapViews: Record<PbrMap, GPUTextureView>
+  private readonly defaultMapViews = new Map<string, GPUTextureView>()
   private readonly solidTextures: GPUTexture[] = []
   private readonly pipelines = new Map<string, Promise<GPURenderPipeline>>()
   private readonly sourcePipelines = new Map<string, Promise<GPURenderPipeline>>()
@@ -99,21 +93,14 @@ export class WebGpuPreviewRenderer {
     })
     device.queue.writeTexture(
       { texture: this.fallbackTexture },
-      new Uint8Array([...DEFAULT_MAP_RGBA.baseColor]),
+      new Uint8Array([255, 255, 255, 255]),
       { bytesPerRow: 4, rowsPerImage: 1 },
       { width: 1, height: 1, depthOrArrayLayers: 1 },
     )
     this.fallbackView = this.fallbackTexture.createView()
-    this.blackView = this.createSolidTexture(DEFAULT_MAP_RGBA.metalness).createView()
-    this.grayView = this.createSolidTexture(DEFAULT_MAP_RGBA.roughness).createView()
-    this.flatNormalView = this.createSolidTexture(DEFAULT_MAP_RGBA.normal).createView()
-    this.defaultMapViews = {
-      baseColor: this.fallbackView,
-      normal: this.flatNormalView,
-      roughness: this.grayView,
-      metalness: this.blackView,
-      ao: this.createSolidTexture(DEFAULT_MAP_RGBA.ao).createView(),
-      height: this.grayView,
+    for (const slot of getRegisteredOutputSlots()) {
+      if (!slot.defaultRgba) continue
+      this.defaultMapViews.set(slot.id, this.createSolidTexture(slot.defaultRgba).createView())
     }
   }
 
@@ -284,7 +271,8 @@ export class WebGpuPreviewRenderer {
     if (plan.outputTextureKey && !output) {
       throw new Error('Preview output texture was not produced.')
     }
-    const outputView = output?.view ?? this.defaultMapViews[plan.map]
+    const outputView =
+      output?.view ?? this.defaultMapViews.get(plan.map) ?? this.fallbackView
     const blitBindGroup = this.device.createBindGroup({
       layout: this.blitPipeline.getBindGroupLayout(0),
       entries: [
@@ -306,8 +294,14 @@ export class WebGpuPreviewRenderer {
     step: PreviewStep,
     workspace: PreviewWorkspaceReader | null,
   ): Promise<void> {
-    if (step.nodeType === 'image' || step.nodeType === 'material') {
-      const source = await this.resolveStepSource(step, workspace)
+    const registration = getNodeRegistration(step.nodeType)
+    if (registration?.source) {
+      const source = await registration.source({
+        nodeId: step.nodeId,
+        portId: step.portId,
+        params: step.params,
+        workspace,
+      })
       const sourceTexture = await this.loadSourceTexture(source.path, workspace)
       const target = this.createOutputTexture(step.resolution, step)
       const pipeline = await this.getSourcePipeline(source.channel)
@@ -386,47 +380,6 @@ export class WebGpuPreviewRenderer {
     const resource: TextureResource = { texture, view: texture.createView() }
     this.textures.set(`${step.nodeId}:${step.portId}`, resource)
     return resource
-  }
-
-  private async resolveStepSource(
-    step: PreviewStep,
-    workspace: PreviewWorkspaceReader | null,
-  ): Promise<ResolvedImageSource> {
-    if (step.nodeType === 'image') {
-      const path = typeof step.params.path === 'string' ? step.params.path.trim() : ''
-      if (!path) throw new Error(`Image Input node "${step.nodeId}" has an empty image path.`)
-      return { path }
-    }
-    if (step.nodeType === 'material') {
-      if (!workspace) throw new Error('Workspace reader is unavailable for Material Input nodes.')
-      const folder = typeof step.params.folder === 'string' ? step.params.folder.trim() : ''
-      if (!folder) {
-        throw new Error(`Material Input node "${step.nodeId}" has an empty material folder path.`)
-      }
-      const outputPort = step.portId
-      if (!isMaterialOutputPort(outputPort)) {
-        throw new Error(
-          `Material Input node "${step.nodeId}" has an unknown output port "${outputPort}".`,
-        )
-      }
-      const metadataPath = joinWorkspacePath(folder, 'metadata.json')
-      let text: string
-      try {
-        text = (await workspace.readText(metadataPath)).text
-      } catch (error) {
-        throw new Error(`Could not read "${metadataPath}": ${messageOf(error)}`, { cause: error })
-      }
-      const parsed = parseMaterialMetadataText(text)
-      if (!parsed.ok) {
-        throw new Error(`Material Input node "${step.nodeId}": ${parsed.error}`)
-      }
-      const resolved = resolveMaterialOutput(parsed.metadata, folder, outputPort)
-      if (!resolved.ok) {
-        throw new Error(`Material Input node "${step.nodeId}": ${resolved.error}`)
-      }
-      return resolved.source
-    }
-    throw new Error(`Node type "${step.nodeType}" is not a workspace source.`)
   }
 
   private async loadSourceTexture(

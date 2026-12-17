@@ -1,4 +1,5 @@
-import { PBR_MAP_LABELS, type PbrMap } from '../graph/catalog'
+import { getOutputSlotLabel } from '../framework/outputNode'
+import type { PbrMap } from '../graph/catalog'
 import type { ExportFormat, ExportResolution } from '../graph/types'
 import { getExportBaseName, getExportFolderPath } from './exportPaths'
 
@@ -159,7 +160,7 @@ export function buildMaterialMetadata(
     const md5 = md5Hex(item.bytes)
     mapEntries.push({
       key: item.map,
-      label: PBR_MAP_LABELS[item.map],
+      label: getOutputSlotLabel(item.map) ?? item.map,
       file: fileName,
       format: options.format,
       resolution: options.resolution,

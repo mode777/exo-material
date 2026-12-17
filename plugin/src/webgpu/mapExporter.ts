@@ -1,17 +1,14 @@
 import type { MapPixelRenderResult } from '../export/exportMaterial'
-import { DEFAULT_MAP_RGBA, type PbrMap } from '../graph/catalog'
+import { getNodeRegistration } from '../framework/nodeRegistry'
+import { getOutputSlotDefaultRgba } from '../framework/outputNode'
+import type { PbrMap } from '../graph/catalog'
 import type { MaterialProject } from '../graph/types'
 import { buildPreviewPlan, type PreviewPlan, type PreviewStep } from './graphPlan'
 import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
 import {
   imageMimeType,
-  isMaterialOutputPort,
-  joinWorkspacePath,
-  parseMaterialMetadataText,
-  resolveMaterialOutput,
   type ImageChannel,
   type PreviewWorkspaceReader,
-  type ResolvedImageSource,
 } from './workspaceSources'
 
 export interface WebGpuExportRendererOptions {
@@ -37,7 +34,7 @@ export function createDefaultMapPixels(
   map: PbrMap,
   resolution: number,
 ): Uint8ClampedArray {
-  const [r, g, b, a] = DEFAULT_MAP_RGBA[map]
+  const [r, g, b, a] = getOutputSlotDefaultRgba(map)
   const pixels = new Uint8ClampedArray(resolution * resolution * 4)
   for (let index = 0; index < pixels.length; index += 4) {
     pixels[index] = r
@@ -227,8 +224,14 @@ export class WebGpuExportRenderer {
     step: PreviewStep,
     workspace: PreviewWorkspaceReader | null,
   ): Promise<void> {
-    if (step.nodeType === 'image' || step.nodeType === 'material') {
-      const source = await this.resolveStepSource(step, workspace)
+    const registration = getNodeRegistration(step.nodeType)
+    if (registration?.source) {
+      const source = await registration.source({
+        nodeId: step.nodeId,
+        portId: step.portId,
+        params: step.params,
+        workspace,
+      })
       const sourceTexture = await this.loadSourceTexture(source.path, workspace)
       const target = this.createOutputTexture(step)
       const pipeline = await this.getSourcePipeline(source.channel)
@@ -308,47 +311,6 @@ export class WebGpuExportRenderer {
     const resource: TextureResource = { texture, view: texture.createView() }
     this.textures.set(`${step.nodeId}:${step.portId}`, resource)
     return resource
-  }
-
-  private async resolveStepSource(
-    step: PreviewStep,
-    workspace: PreviewWorkspaceReader | null,
-  ): Promise<ResolvedImageSource> {
-    if (step.nodeType === 'image') {
-      const path = typeof step.params.path === 'string' ? step.params.path.trim() : ''
-      if (!path) throw new Error(`Image Input node "${step.nodeId}" has an empty image path.`)
-      return { path }
-    }
-    if (step.nodeType === 'material') {
-      if (!workspace) throw new Error('Workspace reader is unavailable for Material Input nodes.')
-      const folder = typeof step.params.folder === 'string' ? step.params.folder.trim() : ''
-      if (!folder) {
-        throw new Error(`Material Input node "${step.nodeId}" has an empty material folder path.`)
-      }
-      const outputPort = step.portId
-      if (!isMaterialOutputPort(outputPort)) {
-        throw new Error(
-          `Material Input node "${step.nodeId}" has an unknown output port "${outputPort}".`,
-        )
-      }
-      const metadataPath = joinWorkspacePath(folder, 'metadata.json')
-      let text: string
-      try {
-        text = (await workspace.readText(metadataPath)).text
-      } catch (error) {
-        throw new Error(`Could not read "${metadataPath}": ${messageOf(error)}`, { cause: error })
-      }
-      const parsed = parseMaterialMetadataText(text)
-      if (!parsed.ok) {
-        throw new Error(`Material Input node "${step.nodeId}": ${parsed.error}`)
-      }
-      const resolved = resolveMaterialOutput(parsed.metadata, folder, outputPort)
-      if (!resolved.ok) {
-        throw new Error(`Material Input node "${step.nodeId}": ${resolved.error}`)
-      }
-      return resolved.source
-    }
-    throw new Error(`Node type "${step.nodeType}" is not a workspace source.`)
   }
 
   private async loadSourceTexture(

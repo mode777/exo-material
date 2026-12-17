@@ -1,9 +1,13 @@
 import { EXPORT_RESOLUTION_PIXELS } from '../export/exportPaths'
+import {
+  findOutputNode,
+  getOutputNodeDefinition,
+  getOutputNodeDefinitionForProject,
+} from '../framework/outputNode'
 import { validateProject } from '../graph/validate'
-import type { ExportResolution, MaterialProject } from '../graph/types'
+import type { ExportResolution, MaterialProject, PbrChannel } from '../graph/types'
 import {
   buildPreviewPlan,
-  findMaterialOutput,
   getMaterialOutputConnection,
   textureKey,
   type PreviewStep,
@@ -48,6 +52,10 @@ export function resolveSpherePreviewResolution(
   }
 }
 
+function isSphereChannel(channel: PbrChannel | undefined): channel is SphereMap {
+  return Boolean(channel && (SPHERE_MAPS as readonly string[]).includes(channel))
+}
+
 export function buildSpherePlan(
   project: MaterialProject,
   resolution = EXPORT_RESOLUTION_PIXELS[project.exportSettings.resolution],
@@ -57,15 +65,23 @@ export function buildSpherePlan(
     return { ok: false, error: `Graph validation failed: ${errors[0].message}` }
   }
 
-  const outputNode = findMaterialOutput(project)
+  const outputNode = findOutputNode(project)
   if (!outputNode) {
-    return { ok: false, error: 'Graph has no Material Output node for the PBR sphere preview.' }
+    const outputDefinition = getOutputNodeDefinition()
+    return {
+      ok: false,
+      error: outputDefinition
+        ? `Graph has no ${outputDefinition.label} node for the PBR sphere preview.`
+        : 'Graph has no output node for the PBR sphere preview.',
+    }
   }
-
-  const sphereMaps = SPHERE_MAPS.filter((map) =>
-    getMaterialOutputConnection(project, map, outputNode),
+  const outputDefinition = getOutputNodeDefinitionForProject(project)
+  const slots = (outputDefinition?.inputs ?? []).filter(
+    (port) =>
+      isSphereChannel(port.pbrChannel) &&
+      getMaterialOutputConnection(project, port.id, outputNode),
   )
-  if (sphereMaps.length === 0) {
+  if (slots.length === 0) {
     return {
       ok: false,
       error:
@@ -77,11 +93,12 @@ export function buildSpherePlan(
   const steps: PreviewStep[] = []
   const seen = new Set<string>()
 
-  for (const map of sphereMaps) {
-    const result = buildPreviewPlan(project, map, resolution)
+  for (const slot of slots) {
+    const role = slot.pbrChannel as SphereMap
+    const result = buildPreviewPlan(project, slot.id, resolution)
     if (!result.ok) return { ok: false, error: result.error }
     if (!result.plan.outputTextureKey) continue
-    maps[map] = result.plan.outputTextureKey
+    maps[role] = result.plan.outputTextureKey
     for (const step of result.plan.steps) {
       const key = textureKey(step.nodeId, step.portId)
       if (seen.has(key)) continue
