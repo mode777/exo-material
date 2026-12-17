@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import type { EditorActivePayload, LocalEvent, LocalEventTopic, PluginPermission, ShellEvent } from '@exo/plugin-sdk'
+import type {
+  EditorActivePayload,
+  LocalEvent,
+  LocalEventTopic,
+  PanelAction,
+  PanelResult,
+  PluginPermission,
+  ShellEvent,
+} from '@exo/plugin-sdk'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { serializeProject, updateExportSettings } from './graph/project'
@@ -7,8 +15,10 @@ import type { MaterialProject } from './graph/types'
 import {
   createViewPanelBridge,
   MATERIAL_COMMAND_TOPIC,
+  MATERIAL_PANEL_ID,
   MATERIAL_STATE_REQUEST_TOPIC,
   MATERIAL_STATE_TOPIC,
+  useEditorPanelAutoShow,
   useEditorPanelSync,
   type EditorPanelClient,
   type PanelViewClient,
@@ -95,10 +105,12 @@ class FakeViewClient implements PanelViewClient {
 
 class FakeEditorClient implements EditorPanelClient {
   readonly instanceId = 'editor-1'
-  readonly capabilities = { localEvents: true, editorContext: true }
+  readonly initialization = { plugin: { id: 'com.mode777.exomaterial' } }
+  readonly capabilities = { localEvents: true, editorContext: true, requestPanel: true }
   readonly published: Array<{ topic: LocalEventTopic; payload: unknown }> = []
   readonly subscribed: string[] = []
   readonly localListeners = new Map<LocalEventTopic, Set<(event: LocalEvent) => void>>()
+  readonly eventListeners = new Map<string, Set<(event: ShellEvent<EditorActivePayload>) => void>>()
   publishLocal = vi.fn(async (topic: LocalEventTopic, payload: unknown) => {
     this.published.push({ topic, payload })
     return { topic, seq: this.published.length }
@@ -116,11 +128,43 @@ class FakeEditorClient implements EditorPanelClient {
     set.add(listener)
     return () => set?.delete(listener)
   })
+  requestPanel = vi.fn(
+    async (panel: string, action: PanelAction): Promise<PanelResult> => ({
+      panel,
+      open: action !== 'hide',
+    }),
+  )
+  subscribe = vi.fn(async (topic: 'editor/active') => ({ topic, seq: 1 }))
+  unsubscribe = vi.fn(() => undefined)
+  onEvent = vi.fn((topic: 'editor/active', listener: (event: ShellEvent<EditorActivePayload>) => void) => {
+    let set = this.eventListeners.get(topic)
+    if (!set) {
+      set = new Set()
+      this.eventListeners.set(topic, set)
+    }
+    set.add(listener)
+    return () => set?.delete(listener)
+  })
 
   emitLocal(topic: LocalEventTopic, payload: unknown): void {
     const event = { topic, seq: 1, payload, from: 'panel-1' } as LocalEvent
     for (const listener of [...(this.localListeners.get(topic) ?? [])]) listener(event)
   }
+
+  emitActive(payload: EditorActivePayload): void {
+    const event = { topic: 'editor/active', seq: 1, payload } as ShellEvent<EditorActivePayload>
+    for (const listener of [...(this.eventListeners.get('editor/active') ?? [])]) listener(event)
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
 }
 
 describe('createViewPanelBridge', () => {
@@ -344,5 +388,197 @@ describe('useEditorPanelSync', () => {
     })
     rerender({ client: failing })
     await waitFor(() => expect(result.current.statusError).toMatch(/too-large/))
+  })
+})
+
+describe('useEditorPanelAutoShow', () => {
+  const activeHere: EditorActivePayload = {
+    active: true,
+    pluginId: 'com.mode777.exomaterial',
+    path: '/materials/rock.material.json',
+    instanceId: 'editor-1',
+  }
+
+  it('requests the Material panel show when ready and cleans up without hiding', async () => {
+    const editor = new FakeEditorClient()
+    const { unmount } = renderHook(() =>
+      useEditorPanelAutoShow({
+        editor,
+        path: '/materials/rock.material.json',
+        enabled: true,
+      }),
+    )
+
+    await waitFor(() =>
+      expect(editor.requestPanel).toHaveBeenCalledWith(MATERIAL_PANEL_ID, 'show'),
+    )
+    expect(editor.subscribe).toHaveBeenCalledWith('editor/active')
+
+    unmount()
+
+    expect(editor.unsubscribe).toHaveBeenCalledWith('editor/active')
+    expect(editor.requestPanel).toHaveBeenCalledTimes(1)
+    expect(editor.requestPanel.mock.calls.every(([, action]) => action === 'show')).toBe(true)
+  })
+
+  it('waits until enabled before revealing the panel', () => {
+    const editor = new FakeEditorClient()
+    const { rerender } = renderHook(
+      ({ enabled }) => useEditorPanelAutoShow({ editor, enabled }),
+      { initialProps: { enabled: false } },
+    )
+
+    expect(editor.requestPanel).not.toHaveBeenCalled()
+
+    rerender({ enabled: true })
+
+    expect(editor.requestPanel).toHaveBeenCalledWith(MATERIAL_PANEL_ID, 'show')
+  })
+
+  it('requests show on matching active events and ignores other surfaces or instances', async () => {
+    const editor = new FakeEditorClient()
+    renderHook(() => useEditorPanelAutoShow({ editor, enabled: true }))
+    await waitFor(() => expect(editor.requestPanel).toHaveBeenCalledTimes(1))
+
+    act(() => editor.emitActive(activeHere))
+    await waitFor(() => expect(editor.requestPanel).toHaveBeenCalledTimes(2))
+
+    act(() => {
+      editor.emitActive({
+        active: true,
+        pluginId: 'com.other.plugin',
+        path: '/materials/rock.material.json',
+        instanceId: 'editor-1',
+      })
+      editor.emitActive({
+        active: true,
+        pluginId: 'com.mode777.exomaterial',
+        path: '/materials/other.material.json',
+        instanceId: 'editor-2',
+      })
+      editor.emitActive({ active: false, pluginId: 'com.mode777.exomaterial' })
+    })
+    await Promise.resolve()
+    expect(editor.requestPanel).toHaveBeenCalledTimes(2)
+  })
+
+  it('re-shows after switching away and back, but suppresses repeated active events', async () => {
+    const editor = new FakeEditorClient()
+    renderHook(() => useEditorPanelAutoShow({ editor, enabled: true }))
+    await waitFor(() => expect(editor.requestPanel).toHaveBeenCalledTimes(1))
+
+    act(() => editor.emitActive(activeHere))
+    await waitFor(() => expect(editor.requestPanel).toHaveBeenCalledTimes(2))
+
+    act(() => {
+      editor.emitActive(activeHere)
+      editor.emitActive(activeHere)
+    })
+    await Promise.resolve()
+    expect(editor.requestPanel).toHaveBeenCalledTimes(2)
+
+    act(() => {
+      editor.emitActive({ active: false, pluginId: 'com.mode777.exomaterial' })
+      editor.emitActive(activeHere)
+    })
+    await waitFor(() => expect(editor.requestPanel).toHaveBeenCalledTimes(3))
+  })
+
+  it('coalesces in-flight show requests and allows a later activation after settling', async () => {
+    const editor = new FakeEditorClient()
+    const first = deferred<PanelResult>()
+    editor.requestPanel = vi.fn(() => first.promise)
+    renderHook(() => useEditorPanelAutoShow({ editor, enabled: true }))
+
+    expect(editor.requestPanel).toHaveBeenCalledTimes(1)
+    act(() => editor.emitActive(activeHere))
+    expect(editor.requestPanel).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      first.resolve({ panel: MATERIAL_PANEL_ID, open: true })
+      await first.promise
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    act(() => {
+      editor.emitActive({ active: false, pluginId: 'com.mode777.exomaterial' })
+      editor.emitActive(activeHere)
+    })
+    await waitFor(() => expect(editor.requestPanel).toHaveBeenCalledTimes(2))
+  })
+
+  it('skips auto-show silently when panel requests are unavailable', async () => {
+    const noCapability = new FakeEditorClient()
+    noCapability.capabilities.requestPanel = false
+    const first = renderHook(() =>
+      useEditorPanelAutoShow({ editor: noCapability, enabled: true }),
+    )
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(noCapability.requestPanel).not.toHaveBeenCalled()
+    expect(noCapability.subscribe).not.toHaveBeenCalled()
+    expect(first.result.current.statusError).toBeNull()
+    first.unmount()
+
+    const noMethod = Object.assign(new FakeEditorClient(), {
+      requestPanel: undefined,
+    }) as unknown as EditorPanelClient
+    const second = renderHook(() => useEditorPanelAutoShow({ editor: noMethod, enabled: true }))
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(second.result.current.statusError).toBeNull()
+  })
+
+  it('shows an actionable message on request failure and clears it after a later success', async () => {
+    const editor = new FakeEditorClient()
+    editor.requestPanel = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('denied'))
+      .mockResolvedValueOnce({ panel: MATERIAL_PANEL_ID, open: true })
+    const { result } = renderHook(() => useEditorPanelAutoShow({ editor, enabled: true }))
+
+    await waitFor(() =>
+      expect(result.current.statusError).toMatch(
+        /Could not open the Material panel automatically: denied/,
+      ),
+    )
+    expect(result.current.statusError).toMatch(/Exo's panel controls/)
+
+    act(() => editor.emitActive(activeHere))
+    await waitFor(() => expect(editor.requestPanel).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(result.current.statusError).toBeNull())
+  })
+
+  it('reports subscription failures without blocking the initial reveal', async () => {
+    const editor = new FakeEditorClient()
+    editor.subscribe = vi.fn(async () => {
+      throw new Error('no events')
+    })
+    const { result } = renderHook(() => useEditorPanelAutoShow({ editor, enabled: true }))
+
+    await waitFor(() =>
+      expect(editor.requestPanel).toHaveBeenCalledWith(MATERIAL_PANEL_ID, 'show'),
+    )
+    await waitFor(() =>
+      expect(result.current.statusError).toMatch(
+        /Could not subscribe to editor\/active events: no events/,
+      ),
+    )
+  })
+
+  it('detaches the active-event listener on cleanup', async () => {
+    const editor = new FakeEditorClient()
+    const { unmount } = renderHook(() => useEditorPanelAutoShow({ editor, enabled: true }))
+    await waitFor(() => expect(editor.requestPanel).toHaveBeenCalledTimes(1))
+
+    unmount()
+    act(() => editor.emitActive(activeHere))
+    await Promise.resolve()
+
+    expect(editor.requestPanel).toHaveBeenCalledTimes(1)
+    expect(editor.requestPanel).not.toHaveBeenCalledWith(MATERIAL_PANEL_ID, 'hide')
   })
 })
