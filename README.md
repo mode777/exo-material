@@ -48,6 +48,7 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 - If an issue is `factory:blocked` or `factory:review`, comment `/factory build` on the issue or its implementation PR to retry the existing branch: the factory syncs `main`, automatically resolves merge conflicts, and re-runs checks and verification.
 - If archiving is blocked (`factory:blocked` or `factory:archive`), comment `/factory archive` on the issue. The factory retries archiving, attempts an automatic repair of the active OpenSpec change when deterministic validation fails, and opens or updates the Archive PR.
 - When `main` advances, the `Factory / Sync Conflicts` workflow detects open conflicting implementation and archive PRs: implementation PRs start a Builder retry, and archive PRs are rebuilt from latest `main` through `Factory / Archive`. It comments on the PR with the outcome or a clear manual fallback.
+- `Factory / Weekly Retrospective` runs every Monday at 07:00 UTC (and can be dispatched manually with `dry_run=true`). It feeds issues updated in the last 7 days to OpenCode, opens a `factory:retrospective` issue with suggested AI-factory improvements, and posts nothing when no issues were handled.
 - Open a **Factory feature request** or **Factory bug report** issue, then apply the `factory:intake` label to start the Clarifier. Use `/factory clarify`, `/factory ready`, `/factory build`, and `/factory review` as described in the factory README.
 
 ## Local test against the deployed Exo shell
