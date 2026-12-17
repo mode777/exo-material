@@ -73,16 +73,6 @@ select {
   justify-content: center;
 }
 
-.app-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--exo-border);
-}
-
-.app-header h1,
 .editor-sidebar h2,
 .graph-toolbar label,
 .validation-panel h2,
@@ -96,10 +86,6 @@ select {
   font-weight: 600;
 }
 
-.app-header h1 {
-  font-size: 1.25em;
-}
-
 .editor-sidebar h2,
 .graph-toolbar span,
 .validation-panel h2,
@@ -107,33 +93,6 @@ select {
 .export-settings-panel h2,
 .webgpu-probe h2 {
   font-size: 0.95em;
-}
-
-.file-path {
-  margin: 4px 0 0;
-  color: var(--exo-muted-fg);
-  font-family: var(--exo-font-mono);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.status-dirty,
-.status-saved {
-  flex: none;
-  padding: 2px 8px;
-  border: 1px solid var(--exo-border);
-  border-radius: 999px;
-  background: var(--exo-surface);
-  font-size: 0.9em;
-}
-
-.status-dirty {
-  color: var(--exo-warning);
-}
-
-.status-saved {
-  color: var(--exo-success);
 }
 
 .hint {
