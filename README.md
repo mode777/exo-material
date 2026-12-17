@@ -43,6 +43,7 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 - Baseline capabilities live in `openspec/specs/`.
 - Deterministic checks live in `scripts/factory/checks.sh` and run `npm test`, `npm run lint`, `npm run typecheck`, and `npm run build`.
 - The Builder/Verifier workflow reuses an existing `factory/impl/issue-*` branch when present and merges the latest `main` before verification. If that produces conflicts, the Builder resolves them in the working tree while preserving both changes, then checks and independent verification run again.
+- Factory PRs use `Refs #N` and never auto-close issues. Issues stay open through implementation, archive, and `factory:done`; the maintainer closes them explicitly.
 - Every blocked issue/PR comment includes a **Needs human action** section with the exact next step. When approval is required (Spec, Implementation, or Archive PR), the factory posts a clear approval/merge checklist with the PR link and `factory/gate` requirement.
 - If an issue is `factory:blocked` or `factory:review`, comment `/factory build` on the issue or its implementation PR to retry the existing branch: the factory syncs `main`, automatically resolves merge conflicts, and re-runs checks and verification.
 - When `main` advances, the `Factory / Sync Conflicts` workflow detects open conflicting implementation PRs and automatically starts a Builder retry; it comments on the PR with the outcome or a clear `/factory build` fallback.
