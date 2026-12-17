@@ -12,11 +12,21 @@ import {
 import type { MaterialProject, NodeCategory, ParamValue, PortRef } from '../graph/types'
 import { checkNewConnection } from '../graph/validate'
 import type { PickMaterialFolderResult } from '../materialPicker'
+import type {
+  DebounceScheduler,
+  NodePreviewState,
+} from '../webgpu/nodePreviewController'
+import { NodePreviewController } from '../webgpu/nodePreviewController'
+import type { NodePreviewEngine } from '../webgpu/nodePreviewRenderer'
+import { NodePreviewRenderer } from '../webgpu/nodePreviewRenderer'
+import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
 import {
   MAX_ZOOM,
   MIN_ZOOM,
+  NODE_PREVIEW_HEIGHT,
   NODE_WIDTH,
   ZOOM_STEP,
+  hasNodePreview,
   normalizeWheelDelta,
   portCenterY,
   resetViewport,
@@ -34,6 +44,10 @@ interface GraphEditorProps {
   selectedNodeId: string | null
   onSelectNode: (nodeId: string | null) => void
   pickMaterialFolder?: () => Promise<PickMaterialFolderResult>
+  workspace?: PreviewWorkspaceReader | null
+  previewEngine?: NodePreviewEngine
+  previewDebounceMs?: number
+  previewDebounce?: DebounceScheduler
 }
 
 type PortDirection = 'input' | 'output'
@@ -115,10 +129,12 @@ function buildWires(
       (port) => port.id === connection.to.portId,
     )
     if (outputIndex < 0 || inputIndex < 0) continue
+    const sourcePreviewHeight = hasNodePreview(sourceDefinition) ? NODE_PREVIEW_HEIGHT : 0
+    const targetPreviewHeight = hasNodePreview(targetDefinition) ? NODE_PREVIEW_HEIGHT : 0
     const sx = sourcePosition.x + NODE_WIDTH
-    const sy = sourcePosition.y + portCenterY(outputIndex)
+    const sy = sourcePosition.y + portCenterY(outputIndex, sourcePreviewHeight)
     const tx = targetPosition.x
-    const ty = targetPosition.y + portCenterY(inputIndex)
+    const ty = targetPosition.y + portCenterY(inputIndex, targetPreviewHeight)
     wires.push({
       id: connection.id,
       d: wirePath(sx, sy, tx, ty),
@@ -141,9 +157,10 @@ function findPortAnchor(
   const ports = ref.direction === 'input' ? definition.inputs : definition.outputs
   const index = ports.findIndex((port) => port.id === ref.portId)
   if (index < 0) return null
+  const previewHeight = hasNodePreview(definition) ? NODE_PREVIEW_HEIGHT : 0
   return {
     x: ref.direction === 'input' ? position.x : position.x + NODE_WIDTH,
-    y: position.y + portCenterY(index),
+    y: position.y + portCenterY(index, previewHeight),
   }
 }
 
@@ -186,8 +203,16 @@ export function GraphEditor({
   selectedNodeId,
   onSelectNode,
   pickMaterialFolder,
+  workspace = null,
+  previewEngine,
+  previewDebounceMs,
+  previewDebounce,
 }: GraphEditorProps) {
   const [openCategory, setOpenCategory] = useState<NodeCategory | null>(null)
+  const [previewStates, setPreviewStates] = useState<ReadonlyMap<string, NodePreviewState>>(
+    () => new Map(),
+  )
+  const previewControllerRef = useRef<NodePreviewController | null>(null)
   const addMenuRef = useRef<HTMLDivElement | null>(null)
   const addTriggerRefs = useRef<Partial<Record<NodeCategory, HTMLButtonElement | null>>>({})
   const [pending, setPending] = useState<PortRef | null>(null)
@@ -216,6 +241,71 @@ export function GraphEditor({
   projectRef.current = project
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
+
+  useEffect(() => {
+    const engine = previewEngine ?? new NodePreviewRenderer()
+    const controller = new NodePreviewController({
+      engine,
+      workspace,
+      debounceMs: previewDebounceMs,
+      debounce: previewDebounce,
+    })
+    previewControllerRef.current = controller
+    const unsubscribe = controller.subscribe(() => {
+      setPreviewStates(controller.getStates())
+    })
+    controller.setProject(projectRef.current)
+    setPreviewStates(controller.getStates())
+    return () => {
+      unsubscribe()
+      previewControllerRef.current = null
+      controller.dispose()
+    }
+  }, [previewEngine, workspace, previewDebounceMs, previewDebounce])
+
+  useEffect(() => {
+    previewControllerRef.current?.setProject(project)
+  }, [project])
+
+  const previewableIdsKey = project.nodes
+    .filter((node) => {
+      const definition = getNodeDefinition(node.type)
+      return definition ? hasNodePreview(definition) : false
+    })
+    .map((node) => node.id)
+    .join('|')
+
+  useEffect(() => {
+    const controller = previewControllerRef.current
+    if (!controller) return
+    const canvas = canvasRef.current
+    const elements = canvas
+      ? Array.from(canvas.querySelectorAll<HTMLElement>('[data-node-preview-id]'))
+      : []
+    if (typeof IntersectionObserver === 'undefined') {
+      controller.setVisibleNodes(null)
+      return
+    }
+    controller.setVisibleNodes(new Set())
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const element = entry.target as HTMLElement
+          const nodeId = element.dataset.nodePreviewId
+          if (nodeId) controller.setNodeVisible(nodeId, entry.isIntersecting)
+        }
+      },
+      { root: canvas, threshold: 0 },
+    )
+    for (const element of elements) observer.observe(element)
+    return () => observer.disconnect()
+  }, [
+    previewableIdsKey,
+    previewEngine,
+    workspace,
+    previewDebounceMs,
+    previewDebounce,
+  ])
 
   const applyViewport = (next: Viewport) => {
     viewportRef.current = next
@@ -593,6 +683,7 @@ export function GraphEditor({
       originX: node.x,
       originY: node.y,
     }
+    previewControllerRef.current?.setDragging(true)
     setDragPosition({ nodeId, x: node.x, y: node.y })
 
     const handleMove = (moveEvent: MouseEvent) => {
@@ -621,6 +712,7 @@ export function GraphEditor({
       window.removeEventListener('mousemove', handleMove)
       window.removeEventListener('mouseup', handleUp)
       setDragPosition(null)
+      previewControllerRef.current?.setDragging(false)
       if (x !== drag.originX || y !== drag.originY) {
         onChangeRef.current(
           moveNode(projectRef.current, drag.nodeId, Math.round(x), Math.round(y)),
@@ -970,6 +1062,8 @@ export function GraphEditor({
               <div
                 key={node.id}
                 className="node-card node-unknown"
+                data-node-id={node.id}
+                data-node-type={node.type}
                 style={{ left: position.x, top: position.y, width: NODE_WIDTH }}
               >
                 <div className="node-header">
@@ -1023,6 +1117,7 @@ export function GraphEditor({
               onPickMaterial={() => {
                 void handlePickMaterial(node.id)
               }}
+              preview={previewStates.get(node.id) ?? null}
             />
           )
         })}

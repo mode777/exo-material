@@ -290,3 +290,17 @@ export function findPort(
     (port) => port.id === portId,
   )
 }
+
+const TEXTURE_OUTPUT_KINDS: ReadonlySet<PortDefinition['kind']> = new Set([
+  'color',
+  'gray',
+  'normal',
+])
+
+export function getTextureOutputPorts(definition: NodeDefinition): PortDefinition[] {
+  return definition.outputs.filter((port) => TEXTURE_OUTPUT_KINDS.has(port.kind))
+}
+
+export function isPreviewableDefinition(definition: NodeDefinition): boolean {
+  return getTextureOutputPorts(definition).length > 0
+}

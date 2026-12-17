@@ -1,16 +1,48 @@
 import { describe, expect, it } from 'vitest'
+import { getNodeDefinition } from '../graph/catalog'
 import {
   MAX_ZOOM,
   MIN_ZOOM,
+  NODE_PREVIEW_HEIGHT,
+  NODE_PREVIEW_SIZE,
+  NODE_WIDTH,
+  PORT_ROW_HEIGHT,
   ZOOM_STEP,
   clampZoom,
+  hasNodePreview,
   normalizeWheelDelta,
+  portCenterY,
   resetViewport,
   screenDeltaToGraphDelta,
   screenToGraph,
   wheelZoomFactor,
   zoomViewportAroundAnchor,
 } from './graphLayout'
+
+describe('node preview layout helpers', () => {
+  it('exposes 128px preview sizing and a full-width preview height', () => {
+    expect(NODE_PREVIEW_SIZE).toBe(128)
+    expect(NODE_PREVIEW_HEIGHT).toBe(NODE_WIDTH)
+    expect(NODE_PREVIEW_HEIGHT).toBeGreaterThan(0)
+  })
+
+  it('shifts port anchors down by the preview height and preserves defaults at zero', () => {
+    const base = portCenterY(2)
+    expect(portCenterY(2, 0)).toBe(base)
+    expect(portCenterY(2, NODE_PREVIEW_HEIGHT)).toBe(base + NODE_PREVIEW_HEIGHT)
+    expect(portCenterY(3, NODE_PREVIEW_HEIGHT) - portCenterY(2, NODE_PREVIEW_HEIGHT)).toBe(
+      PORT_ROW_HEIGHT,
+    )
+  })
+
+  it('reports preview capability from node definitions', () => {
+    const noise = getNodeDefinition('noise')
+    const output = getNodeDefinition('material-output')
+    if (!noise || !output) throw new Error('Missing definitions')
+    expect(hasNodePreview(noise)).toBe(true)
+    expect(hasNodePreview(output)).toBe(false)
+  })
+})
 
 describe('graph viewport helpers', () => {
   it('exposes the 25% to 400% zoom bounds and toolbar step', () => {

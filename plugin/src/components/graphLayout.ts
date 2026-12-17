@@ -1,5 +1,10 @@
+import { isPreviewableDefinition } from '../graph/catalog'
+import type { NodeDefinition } from '../graph/types'
+
 export const NODE_WIDTH = 230
 export const NODE_HEADER_HEIGHT = 36
+export const NODE_PREVIEW_SIZE = 128
+export const NODE_PREVIEW_HEIGHT = NODE_WIDTH
 export const PORT_TOP_OFFSET = 40
 export const PORT_ROW_HEIGHT = 24
 
@@ -18,8 +23,17 @@ export interface Point {
   y: number
 }
 
-export function portCenterY(portIndex: number): number {
-  return PORT_TOP_OFFSET + portIndex * PORT_ROW_HEIGHT + PORT_ROW_HEIGHT / 2
+export function hasNodePreview(definition: NodeDefinition): boolean {
+  return isPreviewableDefinition(definition)
+}
+
+export function portCenterY(portIndex: number, previewHeight = 0): number {
+  return (
+    PORT_TOP_OFFSET +
+    previewHeight +
+    portIndex * PORT_ROW_HEIGHT +
+    PORT_ROW_HEIGHT / 2
+  )
 }
 
 export function clampZoom(zoom: number): number {

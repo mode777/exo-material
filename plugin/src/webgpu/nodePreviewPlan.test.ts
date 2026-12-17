@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest'
+import { defaultParams, getNodeDefinition } from '../graph/catalog'
+import type { GraphConnection, GraphNode, MaterialProject, ParamValues } from '../graph/types'
+import { validateProject } from '../graph/validate'
+import { NODE_PREVIEW_SIZE, buildNodePreviewPlan } from './nodePreviewPlan'
+
+function node(id: string, type: string, params: Partial<ParamValues> = {}): GraphNode {
+  const definition = getNodeDefinition(type)
+  if (!definition) throw new Error(`Unknown test node type ${type}`)
+  const merged = defaultParams(definition)
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) merged[key] = value
+  }
+  return { id, type, x: 0, y: 0, params: merged }
+}
+
+function connect(
+  id: string,
+  fromNode: string,
+  fromPort: string,
+  toNode: string,
+  toPort: string,
+): GraphConnection {
+  return { id, from: { nodeId: fromNode, portId: fromPort }, to: { nodeId: toNode, portId: toPort } }
+}
+
+function project(nodes: GraphNode[], connections: GraphConnection[] = []): MaterialProject {
+  return {
+    schemaVersion: 1,
+    nodes,
+    connections,
+    exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+  }
+}
+
+describe('buildNodePreviewPlan', () => {
+  it('plans a single-output node from upstream dependencies without a Material Output', () => {
+    const graph = project(
+      [
+        node('noise', 'noise', { scale: 12 }),
+        node('ramp', 'color-ramp', { high: '#ff0000' }),
+        node('unused', 'checker'),
+      ],
+      [connect('c1', 'noise', 'out', 'ramp', 'in')],
+    )
+    const result = buildNodePreviewPlan(graph, 'ramp')
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.resolution).toBe(NODE_PREVIEW_SIZE)
+    expect(result.outputs).toEqual([{ portId: 'out', textureKey: 'ramp:out' }])
+    expect(result.steps.map((step) => `${step.nodeType}:${step.nodeId}:${step.portId}`)).toEqual([
+      'noise:noise:out',
+      'color-ramp:ramp:out',
+    ])
+    expect(result.steps.every((step) => step.resolution === NODE_PREVIEW_SIZE)).toBe(true)
+    expect(result.steps[1].params.high).toBe('#ff0000')
+  })
+
+  it('shares upstream steps across multiple target outputs in port order', () => {
+    const graph = project(
+      [node('grad', 'gradient'), node('split', 'channel-split')],
+      [connect('c1', 'grad', 'out', 'split', 'in')],
+    )
+    const result = buildNodePreviewPlan(graph, 'split')
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.outputs).toEqual([
+      { portId: 'r', textureKey: 'split:r' },
+      { portId: 'g', textureKey: 'split:g' },
+      { portId: 'b', textureKey: 'split:b' },
+      { portId: 'a', textureKey: 'split:a' },
+    ])
+    expect(result.steps.map((step) => `${step.nodeId}:${step.portId}`)).toEqual([
+      'grad:out',
+      'split:r',
+      'split:g',
+      'split:b',
+      'split:a',
+    ])
+  })
+
+  it('plans all Material Input outputs in catalog order', () => {
+    const graph = project([node('mat', 'material', { folder: '/rocks' })])
+    const result = buildNodePreviewPlan(graph, 'mat')
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.outputs.map((output) => output.portId)).toEqual([
+      'diffuse',
+      'normal',
+      'roughness',
+      'metalness',
+      'ao',
+      'height',
+    ])
+    expect(result.steps.map((step) => step.portId)).toEqual([
+      'diffuse',
+      'normal',
+      'roughness',
+      'metalness',
+      'ao',
+      'height',
+    ])
+    expect(result.steps.every((step) => step.params.folder === '/rocks')).toBe(true)
+  })
+
+  it('keeps source path parameters on image source steps without reading the workspace', () => {
+    const graph = project([node('img', 'image', { path: '/textures/rock.png' })])
+    const result = buildNodePreviewPlan(graph, 'img')
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.outputs).toEqual([{ portId: 'out', textureKey: 'img:out' }])
+    expect(result.steps).toHaveLength(1)
+    expect(result.steps[0]).toMatchObject({
+      nodeId: 'img',
+      nodeType: 'image',
+      portId: 'out',
+      inputs: {},
+      params: { path: '/textures/rock.png' },
+    })
+  })
+
+  it('fails on a missing required input in the target subtree', () => {
+    const graph = project([node('blur', 'blur')])
+    const result = buildNodePreviewPlan(graph, 'blur')
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toContain('Required input')
+  })
+
+  it('fails on a cycle in the reachable subtree', () => {
+    const graph = project(
+      [node('a', 'blur'), node('b', 'blur')],
+      [
+        connect('c1', 'a', 'out', 'b', 'in'),
+        connect('c2', 'b', 'out', 'a', 'in'),
+      ],
+    )
+    const result = buildNodePreviewPlan(graph, 'a')
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toContain('cycle')
+  })
+
+  it('rejects unsupported, unknown, and map output nodes', () => {
+    const mystery: GraphNode = { id: 'mystery', type: 'does-not-exist', x: 0, y: 0, params: {} }
+    const graph = project([
+      node('out', 'material-output'),
+      mystery,
+      node('blur', 'blur'),
+    ])
+    const output = buildNodePreviewPlan(graph, 'out')
+    expect(output.ok).toBe(false)
+    const unknown = buildNodePreviewPlan(graph, 'mystery')
+    expect(unknown.ok).toBe(false)
+    const missing = buildNodePreviewPlan(graph, 'nope')
+    expect(missing.ok).toBe(false)
+    if (!missing.ok) expect(missing.error).toContain('does not exist')
+  })
+
+  it('rejects an unknown node in an upstream path', () => {
+    const mystery: GraphNode = { id: 'mystery', type: 'does-not-exist', x: 0, y: 0, params: {} }
+    const graph = project(
+      [mystery, node('blur', 'blur')],
+      [connect('c1', 'mystery', 'out', 'blur', 'in')],
+    )
+    const result = buildNodePreviewPlan(graph, 'blur')
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toContain('Unknown node type')
+  })
+
+  it('ignores unrelated graph errors and validation failures for a valid node', () => {
+    const mystery: GraphNode = { id: 'mystery', type: 'does-not-exist', x: 0, y: 0, params: {} }
+    const graph = project(
+      [
+        node('noise', 'noise'),
+        node('unconnected', 'blur'),
+        mystery,
+      ],
+      [],
+    )
+    expect(validateProject(graph).some((issue) => issue.severity === 'error')).toBe(true)
+    const result = buildNodePreviewPlan(graph, 'noise')
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.steps.map((step) => step.nodeId)).toEqual(['noise'])
+  })
+
+  it('supplies null for an unconnected optional input', () => {
+    const graph = project(
+      [node('grad', 'gradient'), node('math', 'math')],
+      [connect('c1', 'grad', 'out', 'math', 'a')],
+    )
+    const result = buildNodePreviewPlan(graph, 'math')
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.steps.find((step) => step.nodeId === 'math')?.inputs).toEqual({
+      a: 'grad:out',
+      b: null,
+    })
+  })
+})

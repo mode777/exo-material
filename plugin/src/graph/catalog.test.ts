@@ -8,6 +8,8 @@ import {
   expectedOutputKind,
   findPort,
   getNodeDefinition,
+  getTextureOutputPorts,
+  isPreviewableDefinition,
 } from './catalog'
 
 describe('node catalog', () => {
@@ -102,6 +104,33 @@ describe('node catalog', () => {
     expect(NODE_DEFINITIONS.map((definition) => definition.type)).not.toContain('map-output')
     const outputNodes = NODE_DEFINITIONS.filter((definition) => definition.category === 'output')
     expect(outputNodes.map((definition) => definition.type)).toEqual(['material-output'])
+  })
+
+  it('derives texture outputs and previewability from node definitions', () => {
+    const material = getNodeDefinition('material')
+    const channelSplit = getNodeDefinition('channel-split')
+    const materialOutput = getNodeDefinition('material-output')
+    if (!material || !channelSplit || !materialOutput) throw new Error('Missing definitions')
+
+    expect(getTextureOutputPorts(material).map((port) => port.id)).toEqual([
+      'diffuse',
+      'normal',
+      'roughness',
+      'metalness',
+      'ao',
+      'height',
+    ])
+    expect(getTextureOutputPorts(channelSplit).map((port) => port.id)).toEqual([
+      'r',
+      'g',
+      'b',
+      'a',
+    ])
+    expect(isPreviewableDefinition(material)).toBe(true)
+    expect(isPreviewableDefinition(channelSplit)).toBe(true)
+    expect(getTextureOutputPorts(materialOutput)).toEqual([])
+    expect(isPreviewableDefinition(materialOutput)).toBe(false)
+    expect(getNodeDefinition('map-output')).toBeUndefined()
   })
 
   it('provides shared default RGBA map constants', () => {
