@@ -1028,10 +1028,10 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
 
     fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(window, { clientX: 130, clientY: 90 })
-    expect(pendingWire()?.getAttribute('d')).toBe('M 240 72 C 285 72, 105 85, 150 85')
+    expect(pendingWire()?.getAttribute('d')).toBe('M 240 302 C 285 302, 105 85, 150 85')
 
     fireEvent.mouseMove(inPort, { clientX: 300, clientY: 120 })
-    expect(pendingWire()?.getAttribute('d')).toBe('M 240 72 C 280 72, 260 72, 300 72')
+    expect(pendingWire()?.getAttribute('d')).toBe('M 240 302 C 280 302, 260 72, 300 72')
     expect(inPort.className).toContain('drop-valid')
     fireEvent.mouseUp(window, { clientX: 300, clientY: 120 })
     rectSpy.mockRestore()
@@ -1698,7 +1698,7 @@ describe('MaterialEditorApp canvas viewport', () => {
     fireEvent.mouseMove(window, { clientX: 200, clientY: 150 })
     expect(card.style.left).toBe('90px')
     expect(card.style.top).toBe('60px')
-    expect(wireFor('connection-1').getAttribute('d')).toContain('M 320 112')
+    expect(wireFor('connection-1').getAttribute('d')).toContain('M 320 342')
 
     fireEvent.mouseUp(window, { clientX: 200, clientY: 150 })
     expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 90, y: 60 })

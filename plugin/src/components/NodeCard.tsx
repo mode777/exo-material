@@ -1,6 +1,14 @@
+import { useEffect, useRef } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import type { GraphNode, NodeDefinition, ParamDefinition, ParamValue } from '../graph/types'
-import { NODE_WIDTH } from './graphLayout'
+import type { NodePreviewImage } from '../webgpu/nodePreviewRenderer'
+import type { NodePreviewState } from '../webgpu/nodePreviewController'
+import {
+  NODE_PREVIEW_HEIGHT,
+  NODE_PREVIEW_SIZE,
+  NODE_WIDTH,
+  hasNodePreview,
+} from './graphLayout'
 
 interface DragTargetPort {
   portId: string
@@ -29,6 +37,40 @@ interface NodeCardProps {
   ) => void
   pickingMaterial?: boolean
   onPickMaterial?: () => void
+  preview?: NodePreviewState | null
+}
+
+function NodePreviewCanvas({ image, label }: { image: NodePreviewImage; label: string }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    try {
+      canvas.width = image.width
+      canvas.height = image.height
+      const context = canvas.getContext('2d')
+      if (!context) return
+      context.putImageData(
+        new ImageData(new Uint8ClampedArray(image.pixels), image.width, image.height),
+        0,
+        0,
+      )
+    } catch {
+      // jsdom does not implement a 2D canvas context; the element still exposes its label.
+    }
+  }, [image])
+
+  return (
+    <canvas
+      ref={canvasRef}
+      className="node-preview-canvas"
+      role="img"
+      aria-label={label}
+      width={image.width || NODE_PREVIEW_SIZE}
+      height={image.height || NODE_PREVIEW_SIZE}
+    />
+  )
 }
 
 function ParamControl({
@@ -103,7 +145,9 @@ export function NodeCard({
   onPortMouseDown,
   pickingMaterial = false,
   onPickMaterial,
+  preview = null,
 }: NodeCardProps) {
+  const previewable = hasNodePreview(definition)
   const portState = (portId: string, direction: 'input' | 'output') => {
     const key = `${direction === 'input' ? 'in' : 'out'}:${portId}`
     const isTarget =
@@ -152,6 +196,25 @@ export function NodeCard({
           ×
         </button>
       </div>
+
+      {previewable ? (
+        <div
+          className="node-preview"
+          data-node-preview-id={node.id}
+          style={{ height: NODE_PREVIEW_HEIGHT }}
+        >
+          {preview?.status === 'ready' && preview.image ? (
+            <NodePreviewCanvas
+              image={preview.image}
+              label={`Preview for ${definition.label} ${node.id}`}
+            />
+          ) : (
+            <p className="node-preview-placeholder">
+              {preview?.status === 'unavailable' ? 'Preview unavailable' : 'Preview pending…'}
+            </p>
+          )}
+        </div>
+      ) : null}
 
       <div className="node-ports">
         <div className="node-port-column">

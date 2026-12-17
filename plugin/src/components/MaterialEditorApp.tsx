@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseProjectText, serializeProject, updateExportSettings } from '../graph/project'
 import type { MaterialProject } from '../graph/types'
 import type { EditorPanelClient, EditorPanelSyncResult } from '../panelBridge'
 import { useEditorPanelAutoShow, useEditorPanelSync } from '../panelBridge'
 import type { MaterialEditorSession, SessionState } from '../session'
+import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
 import { GraphEditor } from './GraphEditor'
 
 interface MaterialEditorAppProps {
@@ -109,6 +110,13 @@ function MaterialEditor({
   })
 
   const pickMaterialFolder = () => session.pickMaterialFolder()
+  const workspace = useMemo<PreviewWorkspaceReader>(
+    () => ({
+      readText: (path) => session.readTextFile(path),
+      readBinary: (path) => session.readBinaryFile(path),
+    }),
+    [session],
+  )
   const disabled = state.status === 'disposed'
 
   return (
@@ -147,6 +155,7 @@ function MaterialEditor({
             selectedNodeId={selectedNodeId}
             onSelectNode={setSelectedNodeId}
             pickMaterialFolder={pickMaterialFolder}
+            workspace={workspace}
           />
         </div>
       ) : parseError === null && state.status === 'ready' ? (

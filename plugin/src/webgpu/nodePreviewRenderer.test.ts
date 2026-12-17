@@ -1,0 +1,434 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defaultParams, getNodeDefinition } from '../graph/catalog'
+import type { GraphConnection, GraphNode, MaterialProject, ParamValues } from '../graph/types'
+import { NodePreviewRenderer } from './nodePreviewRenderer'
+import type { PreviewWorkspaceReader } from './workspaceSources'
+
+const globals = globalThis as unknown as Record<string, unknown>
+globals.GPUTextureUsage = {
+  COPY_SRC: 1,
+  COPY_DST: 2,
+  TEXTURE_BINDING: 4,
+  STORAGE_BINDING: 8,
+  RENDER_ATTACHMENT: 16,
+}
+globals.GPUBufferUsage = {
+  MAP_READ: 1,
+  MAP_WRITE: 2,
+  COPY_SRC: 4,
+  COPY_DST: 8,
+  INDEX: 16,
+  VERTEX: 32,
+  UNIFORM: 64,
+  STORAGE: 128,
+}
+globals.GPUMapMode = { READ: 1, WRITE: 2 }
+
+interface FakeGpuOptions {
+  adapter?: 'ok' | 'null' | 'reject'
+  pipelineReject?: boolean
+  readbackColors?: Array<[number, number, number, number]>
+}
+
+function createFakeGpu(options: FakeGpuOptions = {}) {
+  let readbackIndex = 0
+  let textureIndex = 0
+  const textures: Array<{
+    id: number
+    descriptor: GPUTextureDescriptor
+    destroy: ReturnType<typeof vi.fn>
+    createView: ReturnType<typeof vi.fn>
+  }> = []
+  const buffers: Array<{
+    descriptor: GPUBufferDescriptor
+    data: Uint8Array | null
+    destroy: ReturnType<typeof vi.fn>
+    mapAsync: ReturnType<typeof vi.fn>
+    unmap: ReturnType<typeof vi.fn>
+    getMappedRange: ReturnType<typeof vi.fn>
+  }> = []
+  const copyCalls: Array<{ source: unknown; destination: unknown; size: unknown }> = []
+  const pipelines: Array<{ getBindGroupLayout: ReturnType<typeof vi.fn> }> = []
+  const shaderModules: string[] = []
+  const writeTexture = vi.fn()
+  const writeBuffer = vi.fn()
+  const submit = vi.fn()
+  const copyExternalImageToTexture = vi.fn()
+  const beginRenderPass = vi.fn(() => ({
+    setPipeline: vi.fn(),
+    setBindGroup: vi.fn(),
+    draw: vi.fn(),
+    end: vi.fn(),
+  }))
+  const createRenderPipelineAsync = vi.fn(async (descriptor: unknown) => {
+    if (options.pipelineReject) throw new Error('pipeline boom')
+    const pipeline = { getBindGroupLayout: vi.fn(() => ({})), descriptor }
+    pipelines.push(pipeline)
+    return pipeline
+  })
+  const createCommandEncoder = vi.fn(() => ({
+    beginRenderPass,
+    copyTextureToBuffer: vi.fn(
+      (source: unknown, destination: unknown, size: unknown) => {
+        copyCalls.push({ source, destination, size })
+      },
+    ),
+    finish: vi.fn(() => ({})),
+  }))
+  const device = {
+    createSampler: vi.fn(() => ({})),
+    createTexture: vi.fn((descriptor: GPUTextureDescriptor) => {
+      const id = textureIndex++
+      const createView = vi.fn(() => ({ __textureId: id }))
+      const destroy = vi.fn()
+      textures.push({ id, descriptor, destroy, createView })
+      return { __id: id, createView, destroy }
+    }),
+    createBuffer: vi.fn((descriptor: GPUBufferDescriptor) => {
+      const isReadback = (Number(descriptor.usage) & 1) !== 0
+      let data: Uint8Array | null = null
+      if (isReadback) {
+        const color = options.readbackColors?.[readbackIndex] ?? [255, 255, 255, 255]
+        readbackIndex += 1
+        data = new Uint8Array(Number(descriptor.size))
+        for (let offset = 0; offset < data.length; offset += 4) {
+          data[offset] = color[0]
+          data[offset + 1] = color[1]
+          data[offset + 2] = color[2]
+          data[offset + 3] = color[3]
+        }
+      }
+      const buffer = {
+        descriptor,
+        data,
+        destroy: vi.fn(),
+        mapAsync: vi.fn(async () => undefined),
+        unmap: vi.fn(),
+        getMappedRange: vi.fn(() => data ?? new Uint8Array(Number(descriptor.size))),
+      }
+      buffers.push(buffer)
+      return buffer
+    }),
+    createShaderModule: vi.fn((descriptor: GPUShaderModuleDescriptor) => {
+      shaderModules.push(descriptor.code)
+      return {}
+    }),
+    createRenderPipelineAsync,
+    createBindGroup: vi.fn((descriptor: unknown) => descriptor),
+    createCommandEncoder,
+    queue: { writeTexture, writeBuffer, submit, copyExternalImageToTexture },
+    destroy: vi.fn(),
+  }
+  const requestAdapter = vi.fn(async () => {
+    if (options.adapter === 'reject') throw new Error('adapter boom')
+    if (options.adapter === 'null') return null
+    return { requestDevice: vi.fn(async () => device) }
+  })
+  const gpu = {
+    requestAdapter,
+    getPreferredCanvasFormat: vi.fn(() => 'bgra8unorm'),
+  } as unknown as GPU
+  return {
+    gpu,
+    device,
+    requestAdapter,
+    textures,
+    buffers,
+    copyCalls,
+    pipelines,
+    shaderModules,
+    writeTexture,
+    writeBuffer,
+    submit,
+    copyExternalImageToTexture,
+    beginRenderPass,
+    createRenderPipelineAsync,
+    createCommandEncoder,
+  }
+}
+
+function node(id: string, type: string, params: Partial<ParamValues> = {}): GraphNode {
+  const definition = getNodeDefinition(type)
+  if (!definition) throw new Error(`Unknown test node type ${type}`)
+  const merged = defaultParams(definition)
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) merged[key] = value
+  }
+  return { id, type, x: 0, y: 0, params: merged }
+}
+
+function connect(
+  id: string,
+  fromNode: string,
+  fromPort: string,
+  toNode: string,
+  toPort: string,
+): GraphConnection {
+  return { id, from: { nodeId: fromNode, portId: fromPort }, to: { nodeId: toNode, portId: toPort } }
+}
+
+function project(nodes: GraphNode[], connections: GraphConnection[] = []): MaterialProject {
+  return {
+    schemaVersion: 1,
+    nodes,
+    connections,
+    exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+  }
+}
+
+function pixelAt(pixels: Uint8ClampedArray, x: number, y: number, size = 128) {
+  const offset = (y * size + x) * 4
+  return [...pixels.slice(offset, offset + 4)]
+}
+
+function workspaceReader(overrides: Partial<PreviewWorkspaceReader> = {}): PreviewWorkspaceReader {
+  return {
+    readText: vi.fn(async (path: string) => ({
+      path,
+      version: 'v1',
+      text: JSON.stringify({
+        selection: {
+          maps: [
+            { key: 'Diffuse', file: 'diffuse.png' },
+            { key: 'nor_gl', file: 'normal.png' },
+            { key: 'arm', file: 'arm.png' },
+            { key: 'Displacement', file: 'height.png' },
+          ],
+        },
+      }),
+    })),
+    readBinary: vi.fn(async (path: string) => ({
+      path,
+      version: 'v1',
+      bytes: new ArrayBuffer(4),
+    })),
+    ...overrides,
+  }
+}
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn(async () => ({
+      width: 2,
+      height: 2,
+      close: vi.fn(),
+    })) as unknown as typeof createImageBitmap,
+  )
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('NodePreviewRenderer', () => {
+  it('lazily requests its own WebGPU device and renders a 128x128 target with readback', async () => {
+    const fake = createFakeGpu()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    expect(fake.requestAdapter).not.toHaveBeenCalled()
+
+    const result = await renderer.renderNodePreview(project([node('noise', 'noise')]), 'noise')
+    expect(fake.requestAdapter).toHaveBeenCalledTimes(1)
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.image.width).toBe(128)
+    expect(result.image.height).toBe(128)
+    expect(result.image.pixels).toHaveLength(128 * 128 * 4)
+
+    const targetTextures = fake.textures.filter(
+      (texture) =>
+        Array.isArray(texture.descriptor.size) &&
+        (texture.descriptor.size as number[])[0] === 128,
+    )
+    expect(targetTextures.length).toBeGreaterThan(0)
+    for (const texture of targetTextures) {
+      expect(texture.descriptor.size).toEqual([128, 128, 1])
+      expect(texture.descriptor.format).toBe('rgba8unorm')
+      expect(Number(texture.descriptor.usage) & GPUTextureUsage.RENDER_ATTACHMENT).not.toBe(0)
+      expect(Number(texture.descriptor.usage) & GPUTextureUsage.TEXTURE_BINDING).not.toBe(0)
+      expect(Number(texture.descriptor.usage) & GPUTextureUsage.COPY_SRC).not.toBe(0)
+    }
+    expect(fake.copyCalls).toHaveLength(1)
+    expect(fake.copyCalls[0].size).toEqual({ width: 128, height: 128, depthOrArrayLayers: 1 })
+    expect(fake.beginRenderPass).toHaveBeenCalledTimes(1)
+
+    await renderer.renderNodePreview(project([node('noise', 'noise')]), 'noise')
+    expect(fake.requestAdapter).toHaveBeenCalledTimes(1)
+    renderer.dispose()
+  })
+
+  it('composes multi-output node pixels in output port order', async () => {
+    const fake = createFakeGpu({
+      readbackColors: [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 0, 255],
+      ],
+    })
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const graph = project(
+      [node('grad', 'gradient'), node('split', 'channel-split')],
+      [connect('c1', 'grad', 'out', 'split', 'in')],
+    )
+    const result = await renderer.renderNodePreview(graph, 'split')
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(fake.copyCalls).toHaveLength(4)
+    expect(pixelAt(result.image.pixels, 32, 32)).toEqual([255, 0, 0, 255])
+    expect(pixelAt(result.image.pixels, 96, 32)).toEqual([0, 255, 0, 255])
+    expect(pixelAt(result.image.pixels, 32, 96)).toEqual([0, 0, 255, 255])
+    expect(pixelAt(result.image.pixels, 96, 96)).toEqual([255, 255, 0, 255])
+    renderer.dispose()
+  })
+
+  it('resolves material sources through the workspace reader and reuses source textures and pipelines', async () => {
+    const fake = createFakeGpu({
+      readbackColors: [
+        [10, 10, 10, 255],
+        [20, 20, 20, 255],
+        [30, 30, 30, 255],
+        [40, 40, 40, 255],
+        [50, 50, 50, 255],
+        [60, 60, 60, 255],
+      ],
+    })
+    const workspace = workspaceReader()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const graph = project([node('mat', 'material', { folder: '/rocks' })])
+
+    const first = await renderer.renderNodePreview(graph, 'mat', workspace)
+    expect(first.ok).toBe(true)
+    if (!first.ok) throw new Error(first.error)
+    expect(workspace.readText).toHaveBeenCalledWith('/rocks/metadata.json')
+    expect(fake.copyExternalImageToTexture).toHaveBeenCalledTimes(4)
+    expect(workspace.readBinary).toHaveBeenCalledTimes(4)
+    expect(fake.copyCalls).toHaveLength(6)
+
+    const pipelinesAfterFirst = fake.createRenderPipelineAsync.mock.calls.length
+    const shaderModulesAfterFirst = fake.shaderModules.length
+    const second = await renderer.renderNodePreview(graph, 'mat', workspace)
+    expect(second.ok).toBe(true)
+    expect(workspace.readBinary).toHaveBeenCalledTimes(4)
+    expect(fake.copyExternalImageToTexture).toHaveBeenCalledTimes(4)
+    expect(fake.createRenderPipelineAsync.mock.calls.length).toBe(pipelinesAfterFirst)
+    expect(fake.shaderModules.length).toBe(shaderModulesAfterFirst)
+    renderer.dispose()
+  })
+
+  it('resolves image source paths and reports unreadable sources as failures', async () => {
+    const fake = createFakeGpu()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const graph = project([node('img', 'image', { path: '/textures/rock.png' })])
+    const failingWorkspace = workspaceReader({
+      readBinary: vi.fn(async () => {
+        throw new Error('missing file')
+      }),
+    })
+    const failed = await renderer.renderNodePreview(graph, 'img', failingWorkspace)
+    expect(failed).toEqual({
+      ok: false,
+      error: expect.stringContaining('Could not read image'),
+    })
+
+    const workspace = workspaceReader()
+    const ok = await renderer.renderNodePreview(graph, 'img', workspace)
+    expect(ok.ok).toBe(true)
+    expect(workspace.readBinary).toHaveBeenCalledWith('/textures/rock.png')
+    renderer.dispose()
+  })
+
+  it('reuses shader pipelines across renders of the same node type', async () => {
+    const fake = createFakeGpu()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const graph = project([node('noise', 'noise')])
+    await renderer.renderNodePreview(graph, 'noise')
+    await renderer.renderNodePreview(graph, 'noise')
+    expect(fake.createRenderPipelineAsync).toHaveBeenCalledTimes(1)
+    expect(fake.shaderModules).toHaveLength(1)
+    renderer.dispose()
+  })
+
+  it('maps plan, adapter, device, pipeline, and source failures to structured results', async () => {
+    const noGpu = new NodePreviewRenderer({ gpu: null })
+    const noGpuResult = await noGpu.renderNodePreview(project([node('noise', 'noise')]), 'noise')
+    expect(noGpuResult.ok).toBe(false)
+    if (!noGpuResult.ok) expect(noGpuResult.error).toMatch(/does not fall back to WebGL/)
+
+    const noAdapter = new NodePreviewRenderer({ gpu: createFakeGpu({ adapter: 'null' }).gpu })
+    const noAdapterResult = await noAdapter.renderNodePreview(
+      project([node('noise', 'noise')]),
+      'noise',
+    )
+    expect(noAdapterResult.ok).toBe(false)
+
+    const rejected = new NodePreviewRenderer({ gpu: createFakeGpu({ adapter: 'reject' }).gpu })
+    const rejectedResult = await rejected.renderNodePreview(
+      project([node('noise', 'noise')]),
+      'noise',
+    )
+    expect(rejectedResult.ok).toBe(false)
+    if (!rejectedResult.ok) expect(rejectedResult.error).toContain('adapter boom')
+
+    const pipelineFailure = new NodePreviewRenderer({
+      gpu: createFakeGpu({ pipelineReject: true }).gpu,
+    })
+    const pipelineResult = await pipelineFailure.renderNodePreview(
+      project([node('noise', 'noise')]),
+      'noise',
+    )
+    expect(pipelineResult.ok).toBe(false)
+    if (!pipelineResult.ok) expect(pipelineResult.error).toContain('pipeline boom')
+
+    const fake = createFakeGpu()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const planFailure = await renderer.renderNodePreview(project([node('blur', 'blur')]), 'blur')
+    expect(planFailure.ok).toBe(false)
+    if (!planFailure.ok) expect(planFailure.error).toContain('Required input')
+    renderer.dispose()
+  })
+
+  it('never attempts a WebGL or canvas fallback when WebGPU is unavailable', async () => {
+    const getContext = vi.fn()
+    const createElement = vi.fn(() => ({ getContext }))
+    vi.stubGlobal('document', { createElement })
+    const renderer = new NodePreviewRenderer({ gpu: null })
+    const result = await renderer.renderNodePreview(project([node('noise', 'noise')]), 'noise')
+    expect(result.ok).toBe(false)
+    expect(createElement).not.toHaveBeenCalled()
+    expect(getContext).not.toHaveBeenCalled()
+  })
+
+  it('disposes step textures after each render and device/source textures on dispose', async () => {
+    const fake = createFakeGpu()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const workspace = workspaceReader()
+    await renderer.renderNodePreview(project([node('mat', 'material', { folder: '/rocks' })]), 'mat', workspace)
+    const stepTextures = fake.textures.filter(
+      (texture) =>
+        Array.isArray(texture.descriptor.size) &&
+        (texture.descriptor.size as number[])[0] === 128,
+    )
+    const sourceOrFallback = fake.textures.filter(
+      (texture) =>
+        Array.isArray(texture.descriptor.size) &&
+        (texture.descriptor.size as number[])[0] !== 128,
+    )
+    expect(stepTextures.length).toBeGreaterThan(0)
+    for (const texture of stepTextures) expect(texture.destroy).toHaveBeenCalled()
+    for (const texture of sourceOrFallback) expect(texture.destroy).not.toHaveBeenCalled()
+    for (const buffer of fake.buffers) expect(buffer.destroy).toHaveBeenCalled()
+
+    renderer.dispose()
+    for (const texture of sourceOrFallback) expect(texture.destroy).toHaveBeenCalled()
+    expect(fake.device.destroy).toHaveBeenCalledTimes(1)
+    renderer.dispose()
+    expect(fake.device.destroy).toHaveBeenCalledTimes(1)
+
+    const afterDispose = await renderer.renderNodePreview(
+      project([node('noise', 'noise')]),
+      'noise',
+    )
+    expect(afterDispose.ok).toBe(false)
+  })
+})
