@@ -43,8 +43,10 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 - Baseline capabilities live in `openspec/specs/`.
 - Deterministic checks live in `scripts/factory/checks.sh` and run `npm test`, `npm run lint`, `npm run typecheck`, and `npm run build`.
 - The Builder/Verifier workflow reuses an existing `factory/impl/issue-*` branch when present and merges the latest `main` before verification. If that produces conflicts, the Builder resolves them in the working tree while preserving both changes, then checks and independent verification run again.
+- Factory PRs use `Refs #N` and never auto-close issues. Issues stay open through implementation, archive, and `factory:done`; the maintainer closes them explicitly.
 - Every blocked issue/PR comment includes a **Needs human action** section with the exact next step. When approval is required (Spec, Implementation, or Archive PR), the factory posts a clear approval/merge checklist with the PR link and `factory/gate` requirement.
 - If an issue is `factory:blocked` or `factory:review`, comment `/factory build` on the issue or its implementation PR to retry the existing branch: the factory syncs `main`, automatically resolves merge conflicts, and re-runs checks and verification.
+- If archiving is blocked (`factory:blocked` or `factory:archive`), comment `/factory archive` on the issue. The factory retries archiving, attempts an automatic repair of the active OpenSpec change when deterministic validation fails, and opens or updates the Archive PR.
 - When `main` advances, the `Factory / Sync Conflicts` workflow detects open conflicting implementation PRs and automatically starts a Builder retry; it comments on the PR with the outcome or a clear `/factory build` fallback.
 - Open a **Factory feature request** or **Factory bug report** issue, then apply the `factory:intake` label to start the Clarifier. Use `/factory clarify`, `/factory ready`, `/factory build`, and `/factory review` as described in the factory README.
 
@@ -54,7 +56,7 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 2. Open <https://mode777.github.io/exo-editor/> in Chrome or Edge and open a local folder as the workspace.
 3. Add `http://localhost:5175/exo-manifest.json` as a plugin through the Extensions view/settings raw editor, or add it to the workspace `exo.json`.
 4. Approve consent and open or create a `*.material.json` file.
-5. Verify the plugin loads two separate frames: the material project graph in the editor frame and the **Material** native right-side panel (`secondary` location) shown and hidden through Exo's panel controls. There is no inline sidebar in the editor frame and no plugin-authored panel toggle.
+5. Verify the plugin loads two separate frames: the material project graph in the editor frame and the **Material** native right-side panel (`secondary` location) shown and hidden through Exo's panel controls. Opening a material project, or switching back to an already-open material tab, should automatically show the Material panel through the shell's panel-request capability. A manual hide through Exo's panel controls stays hidden while you remain in the same material editor until the next open or tab activation; the native controls remain authoritative. There is no inline sidebar in the editor frame and no plugin-authored panel toggle.
 6. Verify the panel follows the shell theme between dark, light, and high contrast, uses `--exo-*` tokens, and updates live while the theme changes.
 7. In the panel, verify it shows the 2D map preview, PBR sphere preview, graph validation, export settings, and export controls, and does **not** show a connections list/removal UI or any WebGPU probe canvas, adapter name, vendor, architecture, or device details.
 8. Edit the graph without saving and verify the panel's map preview, sphere preview, validation, and export source data update to the live unsaved editor buffer. Switch to another material tab or another surface and verify the panel follows the new active editor or shows the "No active material editor" state with no material sections.
@@ -64,6 +66,7 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 ### Manual shell verification checklist (when the Exo shell is unavailable)
 
 - [ ] Exo panel controls show and hide the registered `material-sidebar` panel frame independently of the editor frame.
+- [ ] Opening a material project and returning to its tab automatically shows the `material-sidebar` panel; a manual hide stays hidden until the next open or tab activation, and an unsupported or failing panel request never blocks graph editing.
 - [ ] The panel page connects in `view` mode, follows `followTheme`, and renders from `panel.html`.
 - [ ] Connections and WebGPU diagnostics are absent while WebGPU errors from previews or export remain visible and actionable.
 - [ ] Unsaved graph edits and export-settings commands synchronize between editor and panel; panel export does not dirty the project.
