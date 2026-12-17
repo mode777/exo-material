@@ -23,6 +23,14 @@
         "priority": 50,
         "rendering": "frame"
       }
+    ],
+    "panels": [
+      {
+        "id": "material-sidebar",
+        "title": "Material",
+        "entry": "panel.html",
+        "location": "secondary"
+      }
     ]
   }
 }

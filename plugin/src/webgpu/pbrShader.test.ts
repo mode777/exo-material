@@ -22,9 +22,9 @@ describe('PBR sphere shader', () => {
 
   it('contains sphere mapping, tangent-space normal and PBR lighting code', () => {
     const shader = generateSphereShader()
-    expect(shader).toContain('atan2(nObj.x, nObj.z)')
-    expect(shader).toContain('acos(clamp(nObj.y')
-    expect(shader).toContain('cross(up, nObj)')
+    expect(shader).toContain('atan2(orbited.x, orbited.z)')
+    expect(shader).toContain('acos(clamp(orbited.y')
+    expect(shader).toContain('cross(up, orbited)')
     expect(shader).toContain('textureSampleLevel(baseColorTex')
     expect(shader).toContain('textureSampleLevel(normalTex')
     expect(shader).toContain('textureSampleLevel(roughnessTex')
@@ -34,5 +34,17 @@ describe('PBR sphere shader', () => {
     expect(shader).toContain('specular')
     expect(shader).toContain('ambient')
     expect(shader).toContain('pow(mapped, vec3<f32>(1.0 / 2.2))')
+  })
+
+  it('binds the HDRI environment texture and orbit uniform sampling', () => {
+    const shader = generateSphereShader()
+    expect(shader).toContain('struct SphereUniforms')
+    expect(shader).toContain('@group(0) @binding(6) var envTex: texture_2d<f32>;')
+    expect(shader).toContain('@group(0) @binding(7) var<uniform> sphereUniforms: SphereUniforms;')
+    expect(shader).toContain('sphereUniforms.yaw')
+    expect(shader).toContain('sphereUniforms.pitch')
+    expect(shader).toContain('textureSampleLevel(envTex')
+    expect(shader).toContain('environmentUv(')
+    expect(shader).toContain('reflect(-viewDir, n)')
   })
 })

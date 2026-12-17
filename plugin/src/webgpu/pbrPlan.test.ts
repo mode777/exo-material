@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { defaultParams, getNodeDefinition } from '../graph/catalog'
 import type { GraphConnection, GraphNode, MaterialProject, ParamValues } from '../graph/types'
-import { buildSpherePlan, type SpherePlan } from './pbrPlan'
+import {
+  buildSpherePlan,
+  resolveSpherePreviewResolution,
+  type SpherePlan,
+} from './pbrPlan'
 
 function node(id: string, type: string, params: Partial<ParamValues> = {}): GraphNode {
   const definition = getNodeDefinition(type)
@@ -115,5 +119,69 @@ describe('buildSpherePlan', () => {
     const plan = expectPlan(buildSpherePlan(graph))
     expect(Object.keys(plan.maps)).toEqual(['baseColor'])
     expect(plan.steps.map((step) => step.nodeType)).toEqual(['gradient', 'color-ramp'])
+  })
+
+  it('uses the project export resolution by default and accepts an explicit resolution', () => {
+    const graph = project(
+      [
+        node('grad', 'gradient'),
+        node('ramp', 'color-ramp'),
+        node('base', 'map-output', { map: 'baseColor' }),
+      ],
+      [
+        connect('c1', 'grad', 'out', 'ramp', 'in'),
+        connect('c2', 'ramp', 'out', 'base', 'in'),
+      ],
+    )
+    expect(expectPlan(buildSpherePlan(graph)).resolution).toBe(2048)
+    expect(expectPlan(buildSpherePlan(graph, 1024)).resolution).toBe(1024)
+    expect(expectPlan(buildSpherePlan(graph, 1024)).steps[0].resolution).toBe(1024)
+  })
+})
+
+describe('resolveSpherePreviewResolution', () => {
+  it('targets 1k, 2k and 4k when the device limit allows', () => {
+    expect(resolveSpherePreviewResolution('1k', 4096)).toEqual({
+      ok: true,
+      resolution: 1024,
+      requested: 1024,
+      fallback: false,
+    })
+    expect(resolveSpherePreviewResolution('2k', 4096)).toEqual({
+      ok: true,
+      resolution: 2048,
+      requested: 2048,
+      fallback: false,
+    })
+    expect(resolveSpherePreviewResolution('4k', 4096)).toEqual({
+      ok: true,
+      resolution: 4096,
+      requested: 4096,
+      fallback: false,
+    })
+  })
+
+  it('falls back to 1024 when the requested size exceeds the device limit', () => {
+    expect(resolveSpherePreviewResolution('4k', 2048)).toEqual({
+      ok: true,
+      resolution: 1024,
+      requested: 4096,
+      fallback: true,
+    })
+    expect(resolveSpherePreviewResolution('2k', 1024)).toEqual({
+      ok: true,
+      resolution: 1024,
+      requested: 2048,
+      fallback: true,
+    })
+  })
+
+  it('returns an actionable error when 1024 is unsupported', () => {
+    const result = resolveSpherePreviewResolution('2k', 512)
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error).toMatch(/1024x1024/)
+    expect(result.error).toMatch(/512x512/)
+    expect(result.error).toMatch(/does not fall back to WebGL/)
   })
 })

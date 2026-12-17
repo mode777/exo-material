@@ -54,9 +54,20 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 2. Open <https://mode777.github.io/exo-editor/> in Chrome or Edge and open a local folder as the workspace.
 3. Add `http://localhost:5175/exo-manifest.json` as a plugin through the Extensions view/settings raw editor, or add it to the workspace `exo.json`.
 4. Approve consent and open or create a `*.material.json` file.
-5. Verify the frame editor loads the file, edits mark the tab dirty, Save persists through the shell, and external changes do not overwrite a dirty buffer.
-6. Check the WebGPU panel: a WebGPU-capable browser shows a cleared canvas and adapter info; an unsupported environment shows an actionable error with no fallback.
-7. Toggle the Exo shell theme between dark, light and high contrast and confirm the editor surface follows.
+5. Verify the plugin loads two separate frames: the material project graph in the editor frame and the **Material** native right-side panel (`secondary` location) shown and hidden through Exo's panel controls. There is no inline sidebar in the editor frame and no plugin-authored panel toggle.
+6. Verify the panel follows the shell theme between dark, light, and high contrast, uses `--exo-*` tokens, and updates live while the theme changes.
+7. In the panel, verify it shows the 2D map preview, PBR sphere preview, graph validation, export settings, and export controls, and does **not** show a connections list/removal UI or any WebGPU probe canvas, adapter name, vendor, architecture, or device details.
+8. Edit the graph without saving and verify the panel's map preview, sphere preview, validation, and export source data update to the live unsaved editor buffer. Switch to another material tab or another surface and verify the panel follows the new active editor or shows the "No active material editor" state with no material sections.
+9. Change resolution, format, or JPG quality in the panel's export settings and verify the active editor tab becomes dirty through the normal edit path and Save persists the change. Start an export from the panel and verify it writes maps and `metadata.json` through workspace files using the live project state without changing the project content or dirty state.
+10. Verify the PBR sphere preview renders at the project export resolution target (1k = 1024, 2k = 2048, 4k = 4096) or falls back to 1024 when the WebGPU device limit cannot support the requested size; an unsupported 1024 target shows an actionable error with no WebGL fallback. Verify it is lit by the bundled Poly Haven 1k HDRI asset (`kloppenheim_02_1k.hdr`, no runtime network fetch), orbits on primary-pointer drag, stops on release/cancel, and keeps the project content and dirty state unchanged while orbiting. The 2D map preview stays at 256x256.
+
+### Manual shell verification checklist (when the Exo shell is unavailable)
+
+- [ ] Exo panel controls show and hide the registered `material-sidebar` panel frame independently of the editor frame.
+- [ ] The panel page connects in `view` mode, follows `followTheme`, and renders from `panel.html`.
+- [ ] Connections and WebGPU diagnostics are absent while WebGPU errors from previews or export remain visible and actionable.
+- [ ] Unsaved graph edits and export-settings commands synchronize between editor and panel; panel export does not dirty the project.
+- [ ] The sphere is HDRI-lit, orbitable by pointer drag, uses the target/fallback resolution, and never falls back to WebGL.
 
 ## Deploy
 

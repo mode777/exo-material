@@ -13,6 +13,14 @@ describe('shell theme integration', () => {
     expect(source).toContain("theme === 'high-contrast'")
   })
 
+  it('applies and follows the shell theme in the native panel frame', () => {
+    const source = readFileSync(join(root, 'src/panel.tsx'), 'utf8')
+    expect(source).toContain("import '@exo/plugin-sdk/theme.css'")
+    expect(source).toContain("import './styles.css'")
+    expect(source).toContain('followTheme(view')
+    expect(source).toContain("theme === 'high-contrast'")
+  })
+
   it('styles the editor with semantic tokens only', () => {
     const styles = readFileSync(join(root, 'src/styles.css'), 'utf8')
     expect(styles).toContain('var(--exo-bg)')

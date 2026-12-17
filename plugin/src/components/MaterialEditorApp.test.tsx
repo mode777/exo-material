@@ -2,6 +2,8 @@
 import type {
   DisposeReason,
   FileChangedPayload,
+  LocalEvent,
+  LocalEventTopic,
   SaveContent,
   SaveResult,
   ShellErrorPayload,
@@ -10,39 +12,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseProjectText, serializeProject } from '../graph/project'
 import type { MaterialProject } from '../graph/types'
+import {
+  MATERIAL_COMMAND_TOPIC,
+  MATERIAL_STATE_REQUEST_TOPIC,
+  MATERIAL_STATE_TOPIC,
+  type EditorPanelClient,
+} from '../panelBridge'
 import { MaterialEditorSession, type SessionBridge } from '../session'
 import { MaterialEditorApp } from './MaterialEditorApp'
-
-const exportMocks = vi.hoisted(() => ({
-  create: vi.fn(),
-  dispose: vi.fn(),
-  exportMaterialProject: vi.fn(),
-}))
-
-vi.mock('../webgpu/probe', () => ({
-  probeWebGpu: vi.fn(async () => ({
-    result: { ok: true, stage: 'done', message: 'WebGPU probe mocked' },
-    dispose: vi.fn(),
-  })),
-}))
-
-vi.mock('../webgpu/previewRenderer', () => ({
-  WebGpuPreviewRenderer: {
-    create: vi.fn(async () => ({
-      renderProject: vi.fn(async () => ({ ok: true })),
-      renderSphere: vi.fn(async () => ({ ok: true })),
-      dispose: vi.fn(),
-    })),
-  },
-}))
-
-vi.mock('../webgpu/mapExporter', () => ({
-  WebGpuExportRenderer: { create: exportMocks.create },
-}))
-
-vi.mock('../export/exportMaterial', () => ({
-  exportMaterialProject: exportMocks.exportMaterialProject,
-}))
 
 afterEach(() => cleanup())
 
@@ -165,12 +142,12 @@ function makeProject(): MaterialProject {
   }
 }
 
-async function renderEditor(initial: string | MaterialProject) {
+async function renderEditor(initial: string | MaterialProject, editor?: EditorPanelClient) {
   const text = typeof initial === 'string' ? initial : serializeProject(initial)
   const bridge = new FakeBridge(text)
   const session = new MaterialEditorSession(bridge)
   await session.start()
-  const view = render(<MaterialEditorApp session={session} />)
+  const view = render(<MaterialEditorApp session={session} editor={editor} />)
   return { bridge, session, ...view }
 }
 
@@ -205,14 +182,17 @@ function pickMaterialButton(): HTMLButtonElement {
 }
 
 describe('MaterialEditorApp graph editor', () => {
-  it('renders a saved graph instead of the raw JSON placeholder', async () => {
+  it('renders a saved graph in the editor frame without an inline sidebar', async () => {
     await renderEditor(makeProject())
     expect(screen.getByText('Material Input')).toBeTruthy()
     expect(screen.getByText('Map Output')).toBeTruthy()
-    expect(screen.getByText('No graph issues.')).toBeTruthy()
-    expect(screen.getByLabelText('Export resolution')).toHaveProperty('value', '2k')
-    expect(screen.getByLabelText('Export format')).toHaveProperty('value', 'jpg')
-    expect(screen.getByText(/mat\.diffuse → out\.in/)).toBeTruthy()
+    expect(document.querySelector('.editor-frame')).toBeTruthy()
+    expect(document.querySelector('.editor-sidebar')).toBeNull()
+    expect(screen.queryByLabelText('Export resolution')).toBeNull()
+    expect(screen.queryByLabelText('Export format')).toBeNull()
+    expect(screen.queryByText('No graph issues.')).toBeNull()
+    expect(screen.queryByText(/mat\.diffuse → out\.in/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /Remove connection/ })).toBeNull()
     expect(document.querySelector('textarea')).toBeNull()
   })
 
@@ -253,7 +233,7 @@ describe('MaterialEditorApp graph editor', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
-  it('connects a valid output to an input and removes the connection', async () => {
+  it('connects a valid output to an input through the graph editor', async () => {
     const project = makeProject()
     project.connections = []
     const { session } = await renderEditor(project)
@@ -263,10 +243,7 @@ describe('MaterialEditorApp graph editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'out input in' }))
 
     expect(projectFromSession(session).connections).toHaveLength(1)
-    expect(screen.getByText('No graph issues.')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Remove connection connection-1' }))
-    expect(projectFromSession(session).connections).toEqual([])
-    expect(screen.getByText(/Required input "Input"/)).toBeTruthy()
+    expect(session.getState().dirty).toBe(true)
   })
 
   it('rejects an incompatible connection with a visible message', async () => {
@@ -288,7 +265,7 @@ describe('MaterialEditorApp graph editor', () => {
     expect(session.getState().content).toBe(before)
   })
 
-  it('drags, deletes a node and edits export settings', async () => {
+  it('drags and deletes nodes in the graph editor', async () => {
     const { session } = await renderEditor(makeProject())
     const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
     const header = within(card).getByTitle('Drag to move node')
@@ -300,14 +277,6 @@ describe('MaterialEditorApp graph editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete out' }))
     expect(projectFromSession(session).nodes.map((node) => node.id)).toEqual(['mat'])
     expect(projectFromSession(session).connections).toEqual([])
-
-    fireEvent.change(screen.getByLabelText('Export resolution'), { target: { value: '4k' } })
-    fireEvent.change(screen.getByLabelText('Export format'), { target: { value: 'png' } })
-    expect(projectFromSession(session).exportSettings).toMatchObject({
-      resolution: '4k',
-      format: 'png',
-    })
-    expect(screen.getByLabelText('JPG quality')).toHaveProperty('disabled', true)
   })
 
   it('reloads a clean document from an external file change', async () => {
@@ -529,45 +498,83 @@ describe('MaterialEditorApp graph editor', () => {
     expect(screen.getByText('Editor closed.')).toBeTruthy()
   })
 
-  it('runs export from the sidebar without dirtying or changing the project', async () => {
-    const { session } = await renderEditor(makeProject())
+  it('synchronizes live state and applies panel export-settings commands as dirty edits', async () => {
+    const listeners = new Map<LocalEventTopic, Set<(event: LocalEvent) => void>>()
+    const published: Array<{ topic: LocalEventTopic; payload: unknown }> = []
+    const editor: EditorPanelClient = {
+      instanceId: 'editor-1',
+      capabilities: { localEvents: true, editorContext: true },
+      publishLocal: vi.fn(async (topic, payload) => {
+        published.push({ topic, payload })
+        return { topic, seq: published.length }
+      }),
+      subscribeLocal: vi.fn(async (topic) => ({ topic, seq: 1 })),
+      onLocalEvent: (topic, listener) => {
+        let set = listeners.get(topic)
+        if (!set) {
+          set = new Set()
+          listeners.set(topic, set)
+        }
+        set.add(listener as (event: LocalEvent) => void)
+        return () => set?.delete(listener as (event: LocalEvent) => void)
+      },
+    }
+    const emit = (topic: LocalEventTopic, payload: unknown) => {
+      const event = { topic, seq: 1, payload, from: 'panel-1' } as LocalEvent
+      for (const listener of [...(listeners.get(topic) ?? [])]) listener(event)
+    }
+    const { bridge, session } = await renderEditor(makeProject(), editor)
+    await waitFor(() =>
+      expect(
+        published.some(
+          (item) =>
+            item.topic === MATERIAL_STATE_TOPIC &&
+            (item.payload as { instanceId: string }).instanceId === 'editor-1',
+        ),
+      ).toBe(true),
+    )
     const initialContent = session.getState().content
-    exportMocks.create.mockReset()
-    exportMocks.dispose.mockReset()
-    exportMocks.exportMaterialProject.mockReset()
-    exportMocks.create.mockResolvedValue({ dispose: exportMocks.dispose })
-    exportMocks.exportMaterialProject.mockResolvedValue({
-      ok: true,
-      folder: '/materials/rock',
-      metadataPath: '/materials/rock/metadata.json',
-      files: [
-        {
-          map: 'baseColor',
-          mapLabel: 'Base Color / Diffuse',
-          path: '/materials/rock/rock_diff_2k.jpg',
-          width: 2048,
-          height: 2048,
-          format: 'jpg',
-          bytes: 10,
-        },
-        {
-          map: 'roughness',
-          mapLabel: 'Roughness',
-          path: '/materials/rock/rock_rough_2k.jpg',
-          width: 2048,
-          height: 2048,
-          format: 'jpg',
-          bytes: 11,
-        },
-      ],
-    })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Export maps' }))
-    expect(
-      await screen.findByText('Exported 2 maps and metadata.json to /materials/rock.'),
-    ).toBeTruthy()
-    expect(exportMocks.dispose).toHaveBeenCalledTimes(1)
-    expect(session.getState().dirty).toBe(false)
+    act(() =>
+      emit(MATERIAL_STATE_REQUEST_TOPIC, { instanceId: 'editor-other' }),
+    )
+    const afterMismatch = published.length
+    expect(afterMismatch).toBeGreaterThan(0)
+
+    act(() =>
+      emit(MATERIAL_COMMAND_TOPIC, {
+        instanceId: 'editor-other',
+        command: 'update-export-settings',
+        patch: { resolution: '4k' },
+      }),
+    )
     expect(session.getState().content).toBe(initialContent)
+
+    act(() =>
+      emit(MATERIAL_COMMAND_TOPIC, {
+        instanceId: 'editor-1',
+        command: 'update-export-settings',
+        patch: { resolution: '4k', format: 'png' },
+      }),
+    )
+    expect(session.getState().dirty).toBe(true)
+    expect(projectFromSession(session).exportSettings).toMatchObject({
+      resolution: '4k',
+      format: 'png',
+    })
+    await waitFor(() =>
+      expect(
+        published.some(
+          (item) =>
+            item.topic === MATERIAL_STATE_TOPIC &&
+            (item.payload as { content: string }).content.includes('"resolution": "4k"'),
+        ),
+      ).toBe(true),
+    )
+
+    const saveContent = await bridge.emitSaveRequest()
+    expect('text' in saveContent && saveContent.text).toContain('"resolution": "4k"')
+    act(() => bridge.emitSaveResult({ ok: true, version: 'v2' }))
+    expect(session.getState().dirty).toBe(false)
   })
 })
