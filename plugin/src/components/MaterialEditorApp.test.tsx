@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import type {
   DisposeReason,
+  EditorActivePayload,
   FileChangedPayload,
   LocalEvent,
   LocalEventTopic,
+  PanelAction,
+  PanelResult,
   SaveContent,
   SaveResult,
   ShellErrorPayload,
+  ShellEvent,
 } from '@exo/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +19,7 @@ import type { MaterialProject } from '../graph/types'
 import { validateProject } from '../graph/validate'
 import {
   MATERIAL_COMMAND_TOPIC,
+  MATERIAL_PANEL_ID,
   MATERIAL_STATE_REQUEST_TOPIC,
   MATERIAL_STATE_TOPIC,
   type EditorPanelClient,
@@ -224,6 +229,56 @@ function deferred<T>() {
     reject = rej
   })
   return { promise, resolve, reject }
+}
+
+function makeAutoShowEditor(
+  options: { requestPanelSupported?: boolean; requestPanelError?: Error } = {},
+) {
+  const activeListeners = new Set<(event: ShellEvent<EditorActivePayload>) => void>()
+  const localListeners = new Map<LocalEventTopic, Set<(event: LocalEvent) => void>>()
+  const requestPanel = vi.fn(
+    async (panel: string, action: PanelAction): Promise<PanelResult> => {
+      if (options.requestPanelError) throw options.requestPanelError
+      return { panel, open: action !== 'hide' }
+    },
+  )
+  const subscribe = vi.fn(async () => ({ seq: 1 }))
+  const unsubscribe = vi.fn(() => undefined)
+  const onEvent = vi.fn(
+    (topic: 'editor/active', listener: (event: ShellEvent<EditorActivePayload>) => void) => {
+      if (topic === 'editor/active') activeListeners.add(listener)
+      return () => activeListeners.delete(listener)
+    },
+  )
+  const editor: EditorPanelClient = {
+    instanceId: 'editor-1',
+    initialization: { plugin: { id: 'com.mode777.exomaterial' } },
+    capabilities: {
+      localEvents: true,
+      editorContext: true,
+      requestPanel: options.requestPanelSupported !== false,
+    },
+    publishLocal: vi.fn(async (topic: LocalEventTopic) => ({ topic, seq: 1 })),
+    subscribeLocal: vi.fn(async (topic: LocalEventTopic) => ({ topic, seq: 1 })),
+    onLocalEvent: (topic, listener) => {
+      let set = localListeners.get(topic)
+      if (!set) {
+        set = new Set()
+        localListeners.set(topic, set)
+      }
+      set.add(listener as (event: LocalEvent) => void)
+      return () => set?.delete(listener as (event: LocalEvent) => void)
+    },
+    requestPanel,
+    subscribe,
+    unsubscribe,
+    onEvent,
+  }
+  const emitActive = (payload: EditorActivePayload): void => {
+    const event = { topic: 'editor/active', seq: 1, payload } as ShellEvent<EditorActivePayload>
+    for (const listener of [...activeListeners]) listener(event)
+  }
+  return { editor, requestPanel, subscribe, unsubscribe, emitActive }
 }
 
 function pickMaterialButton(): HTMLButtonElement {
@@ -697,19 +752,18 @@ function makeTwoConnectionProject(): MaterialProject {
     schemaVersion: 1,
     nodes: [
       { id: 'mat', type: 'material', x: 10, y: 20, params: { folder: '/rocks' } },
-      { id: 'out1', type: 'material-output', x: 300, y: 20, params: {} },
-      { id: 'out2', type: 'material-output', x: 300, y: 220, params: {} },
+      { id: 'out', type: 'material-output', x: 300, y: 20, params: {} },
     ],
     connections: [
       {
         id: 'connection-1',
         from: { nodeId: 'mat', portId: 'diffuse' },
-        to: { nodeId: 'out1', portId: 'baseColor' },
+        to: { nodeId: 'out', portId: 'baseColor' },
       },
       {
         id: 'connection-2',
         from: { nodeId: 'mat', portId: 'roughness' },
-        to: { nodeId: 'out2', portId: 'roughness' },
+        to: { nodeId: 'out', portId: 'roughness' },
       },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
@@ -1106,7 +1160,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
   it('removes the selected connection from the toolbar', async () => {
     const { session } = await renderEditor(makeProject())
     fireEvent.click(hitFor('connection-1'))
-    expect(screen.queryByRole('button', { name: 'Remove connection connection-1' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Remove selected connection' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove selected connection' }))
     expect(projectFromSession(session).connections).toEqual([])
@@ -1119,9 +1173,9 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     project.nodes.push({
       id: 'math',
       type: 'math',
-      x: 10,
-      y: 220,
-      params: { operation: 'add' },
+      x: 300,
+      y: 250,
+      params: { operation: 'multiply' },
     })
     const { session } = await renderEditor(project)
     fireEvent.click(hitFor('connection-1'))
@@ -1458,5 +1512,56 @@ describe('MaterialEditorApp canvas viewport', () => {
     fireEvent.mouseUp(window, { clientX: 200, clientY: 150 })
     expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 90, y: 60 })
     expect(session.getState().dirty).toBe(true)
+  })
+})
+
+describe('MaterialEditorApp panel auto-show', () => {
+  it('requests the material-sidebar panel show after opening and on matching active-tab events', async () => {
+    const auto = makeAutoShowEditor()
+    await renderEditor(makeProject(), auto.editor)
+
+    await waitFor(() =>
+      expect(auto.requestPanel).toHaveBeenCalledWith(MATERIAL_PANEL_ID, 'show'),
+    )
+    expect(screen.getByText('Material Input')).toBeTruthy()
+
+    act(() =>
+      auto.emitActive({
+        active: true,
+        pluginId: 'com.mode777.exomaterial',
+        path: '/materials/rock.material.json',
+        instanceId: 'editor-1',
+      }),
+    )
+    await waitFor(() => expect(auto.requestPanel).toHaveBeenCalledTimes(2))
+    expect(auto.requestPanel.mock.calls.every(([, action]) => action === 'show')).toBe(true)
+  })
+
+  it('renders without an error when panel requests are unsupported', async () => {
+    const auto = makeAutoShowEditor({ requestPanelSupported: false })
+    await renderEditor(makeProject(), auto.editor)
+
+    expect(auto.requestPanel).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Could not open the Material panel automatically/)).toBeNull()
+    expect(screen.getByText('Material Input')).toBeTruthy()
+    expect(document.querySelector('.editor-frame')).toBeTruthy()
+  })
+
+  it('shows an actionable non-blocking message while keeping the graph usable when a request rejects', async () => {
+    const auto = makeAutoShowEditor({ requestPanelError: new Error('shell offline') })
+    const { session } = await renderEditor(makeProject(), auto.editor)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(
+      /Could not open the Material panel automatically: shell offline/,
+    )
+    expect(alert.textContent).toMatch(/panel controls/)
+    expect(screen.getByText('Material Input')).toBeTruthy()
+    expect(document.querySelector('.editor-frame')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Node type to add'), { target: { value: 'noise' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add node' }))
+    expect(session.getState().dirty).toBe(true)
+    expect(screen.getByRole('alert').textContent).toMatch(/Could not open the Material panel/)
   })
 })

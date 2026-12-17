@@ -25,7 +25,10 @@ jobs:
     name: Archivist
     if: >-
       ${{
-        contains(format(',{0},{1},', github.repository_owner, vars.FACTORY_APPROVERS), format(',{0},', github.event.sender.login)) &&
+        (
+          contains(format(',{0},{1},', github.repository_owner, vars.FACTORY_APPROVERS), format(',{0},', github.event.sender.login)) ||
+          (github.event_name == 'workflow_dispatch' && github.event.sender.login == 'github-actions[bot]')
+        ) &&
         (
           (github.event_name == 'pull_request' && github.event.pull_request.merged == true && startsWith(github.event.pull_request.head.ref, 'factory/impl/issue-')) ||
           github.event_name == 'workflow_dispatch'
@@ -129,12 +132,69 @@ jobs:
           PY
 
       - name: Archive change with OpenSpec CLI
+        id: archive
+        env:
+          CHANGE_ID: ${{ steps.context.outputs.change_id }}
+        run: |
+          set +e
+          openspec archive "$CHANGE_ID" -y > "$RUNNER_TEMP/archive.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/archive.log"
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Build archive repair prompt
+        if: ${{ steps.archive.outputs.status != '0' }}
+        env:
+          ISSUE_NUMBER: ${{ steps.prmeta.outputs.issue_number }}
+          CHANGE_ID: ${{ steps.context.outputs.change_id }}
+        run: |
+          python3 scripts/factory/build_prompt.py \
+            --role repair \
+            --issue "$ISSUE_NUMBER" \
+            --change-id "$CHANGE_ID" \
+            --error-file "$RUNNER_TEMP/archive.log" \
+            --output "$RUNNER_TEMP/repair-prompt.md"
+
+      - name: Run OpenCode archive repair
+        id: repair
+        if: ${{ steps.archive.outputs.status != '0' }}
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+        run: |
+          set +e
+          opencode run --standalone --auto \
+            --agent factory-repair \
+            --model opencode-go/deepseek-v4.1-flash \
+            "$(cat "$RUNNER_TEMP/repair-prompt.md")" \
+            > "$RUNNER_TEMP/repair-response.md" 2> "$RUNNER_TEMP/repair-error.log"
+          status=$?
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::Archive repair agent exited with code $status; retrying archive validation."
+          fi
+          exit 0
+
+      - name: Validate repaired change and retry archive
+        id: archive_retry
+        if: ${{ steps.archive.outputs.status != '0' }}
         env:
           CHANGE_ID: ${{ steps.context.outputs.change_id }}
         run: |
           set -euo pipefail
-          openspec archive "$CHANGE_ID" -y > "$RUNNER_TEMP/archive.log" 2>&1
-          cat "$RUNNER_TEMP/archive.log"
+          {
+            echo "=== Initial archive attempt failed ==="
+            cat "$RUNNER_TEMP/archive.log"
+            echo
+            echo "=== After archive repair ==="
+          } > "$RUNNER_TEMP/combined-archive.log"
+          mv "$RUNNER_TEMP/combined-archive.log" "$RUNNER_TEMP/archive.log"
+          python3 scripts/factory/check_scope.py \
+            --role planner \
+            --change-id "$CHANGE_ID" >> "$RUNNER_TEMP/archive.log" 2>&1
+          openspec validate "$CHANGE_ID" --strict >> "$RUNNER_TEMP/archive.log" 2>&1
+          openspec archive "$CHANGE_ID" -y >> "$RUNNER_TEMP/archive.log" 2>&1
+          tail -n 100 "$RUNNER_TEMP/archive.log"
 
       - name: Build archivist prompt
         env:
@@ -271,10 +331,16 @@ jobs:
             echo "Review and approve the Archive PR, then merge it to finalize the issue:"
             echo "- PR: https://github.com/${GITHUB_REPOSITORY}/pull/${pr_number}"
             echo "- Required check: \`factory/gate\`"
-            echo "- Merging moves the issue to \`factory:done\` and posts the completion summary."
+            echo "- Merging moves the issue to \`factory:done\`, posts the completion summary, and leaves the issue open for the maintainer to close explicitly."
             echo
             if [ -s "$RUNNER_TEMP/validation.md" ]; then
               cat "$RUNNER_TEMP/validation.md"
+              echo
+            fi
+            if [ -s "$RUNNER_TEMP/repair-response.md" ]; then
+              echo "## Automatic archive repair"
+              echo
+              cat "$RUNNER_TEMP/repair-response.md"
               echo
             fi
             if [ -s "$RUNNER_TEMP/response.md" ]; then
@@ -296,6 +362,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.prmeta.outputs.issue_number }}
+          CHANGE_ID: ${{ steps.context.outputs.change_id }}
+          IMPL_PR: ${{ github.event.pull_request.number || inputs.impl_pr }}
           EXIT_CODE: ${{ steps.run.outputs.exit_code }}
         run: |
           set +e
@@ -332,10 +400,12 @@ jobs:
             echo
             echo "### Needs human action"
             echo
-            echo "The issue is labeled \`factory:blocked\` and archiving has stopped."
+            echo "The issue stays open and is labeled \`factory:blocked\`; archiving has stopped."
             echo
-            echo "1. Review the error above and resolve the blocker."
-            echo "2. Re-run the \`Factory / Archive\` workflow with the merged implementation PR number, or ask the factory to re-check the archive step."
+            echo "1. Comment \`/factory archive\` on this issue to retry archiving. The factory will attempt an automatic repair of the active OpenSpec change and rerun validation/archiving."
+            echo "2. If the failure still needs manual work, review the archive output above, fix the active change under \`openspec/changes/${CHANGE_ID}/\`, and re-run the archive workflow with the merged implementation PR number:"
+            echo "   \`gh workflow run \"Factory / Archive\" --repo ${GITHUB_REPOSITORY} --ref main -f impl_pr=${IMPL_PR}\`"
+            echo "3. The issue remains open for the maintainer to close explicitly after \`factory:done\`."
           } > "$RUNNER_TEMP/failure.md"
           python3 scripts/factory/post_comment.py \
             --issue "$ISSUE_NUMBER" \

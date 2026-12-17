@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { parseProjectText, serializeProject, updateExportSettings } from '../graph/project'
 import type { MaterialProject } from '../graph/types'
 import type { EditorPanelClient, EditorPanelSyncResult } from '../panelBridge'
-import { useEditorPanelSync } from '../panelBridge'
+import { useEditorPanelAutoShow, useEditorPanelSync } from '../panelBridge'
 import type { MaterialEditorSession, SessionState } from '../session'
 import { GraphEditor } from './GraphEditor'
 
@@ -94,12 +94,18 @@ function MaterialEditor({
     return { path: stateRef.current.path, content: text }
   }
 
+  const panelEnabled = state.status !== 'loading' && state.status !== 'disposed'
   const panelSync: EditorPanelSyncResult = useEditorPanelSync({
     editor,
     path: state.path,
     content: state.content,
-    enabled: state.status !== 'loading' && state.status !== 'disposed',
+    enabled: panelEnabled,
     applyExportSettings: applyExportSettingsFromPanel,
+  })
+  const panelAutoShow = useEditorPanelAutoShow({
+    editor,
+    path: state.path,
+    enabled: panelEnabled,
   })
 
   const pickMaterialFolder = () => session.pickMaterialFolder()
@@ -107,6 +113,11 @@ function MaterialEditor({
 
   return (
     <main className="app">
+      {panelAutoShow.statusError ? (
+        <p role="alert" className="error">
+          {panelAutoShow.statusError}
+        </p>
+      ) : null}
       {panelSync.statusError ? (
         <p role="alert" className="error">
           {panelSync.statusError}
