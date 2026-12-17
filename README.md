@@ -42,6 +42,7 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 - Project context and OpenSpec rules live in `openspec/config.yaml`.
 - Baseline capabilities live in `openspec/specs/`.
 - Deterministic checks live in `scripts/factory/checks.sh` and run `npm test`, `npm run lint`, `npm run typecheck`, and `npm run build`.
+- The Builder/Verifier workflow merges the latest `main` before verification. If that produces conflicts, the Builder resolves them in the working tree while preserving both changes, then checks and independent verification run again.
 - Open a **Factory feature request** or **Factory bug report** issue, then apply the `factory:intake` label to start the Clarifier. Use `/factory clarify`, `/factory ready`, and `/factory review` as described in the factory README.
 
 ## Local test against the deployed Exo shell

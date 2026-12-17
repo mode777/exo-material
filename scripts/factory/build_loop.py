@@ -116,7 +116,13 @@ def set_status(sha: str, state: str, description: str, pr_number: str = "") -> N
     run(args, check=False)
 
 
-def build_prompt(role: str, attempt: int, output: Path, feedback: Path | None = None) -> None:
+def build_prompt(
+    role: str,
+    attempt: int,
+    output: Path,
+    feedback: Path | None = None,
+    conflict_files: list[str] | None = None,
+) -> None:
     cmd = [
         sys.executable,
         "scripts/factory/build_prompt.py",
@@ -133,6 +139,8 @@ def build_prompt(role: str, attempt: int, output: Path, feedback: Path | None = 
     ]
     if feedback and feedback.exists():
         cmd.extend(["--feedback-file", str(feedback)])
+    for path in conflict_files or []:
+        cmd.extend(["--conflict-file", path])
     run(cmd)
 
 
@@ -203,6 +211,35 @@ def run_agent(agent: str, prompt_file: Path, output_file: Path, error_file: Path
 def git_has_changes() -> bool:
     result = run(["git", "status", "--porcelain"])
     return bool(result.stdout.strip())
+
+
+def unmerged_files() -> list[str]:
+    result = run(["git", "diff", "--name-only", "--diff-filter=U"], check=False)
+    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+
+
+def merge_in_progress() -> bool:
+    result = run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], check=False)
+    return result.returncode == 0
+
+
+def merge_latest_main() -> tuple[str, list[str], str]:
+    """Merge origin/main into the current branch.
+
+    Returns (status, conflict_files, output) where status is "merged", "conflict",
+    or "error". A conflict leaves the merge in progress so the Builder can resolve it.
+    """
+    fetch = run(["git", "fetch", "origin", "main"], check=False)
+    if fetch.returncode != 0:
+        return "error", [], (fetch.stdout + fetch.stderr).strip()
+    result = run(["git", "merge", "--no-edit", "origin/main"], check=False)
+    output = (result.stdout + result.stderr).strip()
+    if result.returncode == 0:
+        return "merged", [], output
+    conflicts = unmerged_files()
+    if conflicts:
+        return "conflict", conflicts, output
+    return "error", [], output
 
 
 def deterministic_checks() -> tuple[bool, str]:
@@ -358,10 +395,25 @@ def main() -> int:
     try:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             log(f"=== Builder attempt {attempt}/{MAX_ATTEMPTS} ===")
+            merge_status, conflicts, merge_output = merge_latest_main()
+            if merge_output:
+                log(merge_output)
+            if merge_status == "error":
+                raise RuntimeError(f"Could not merge latest origin/main: {merge_output}")
+            merge_conflicts = conflicts if merge_status == "conflict" else []
+            if merge_conflicts:
+                log("Merge conflict with origin/main: " + ", ".join(merge_conflicts))
+
             builder_prompt = TEMP / f"builder-{attempt}.md"
             builder_out = TEMP / f"builder-{attempt}-response.md"
             builder_err = TEMP / f"builder-{attempt}-error.log"
-            build_prompt("builder", attempt, builder_prompt, feedback)
+            build_prompt(
+                "builder",
+                attempt,
+                builder_prompt,
+                feedback,
+                merge_conflicts,
+            )
             code, stdout, stderr = run_agent(
                 "factory-builder", builder_prompt, builder_out, builder_err
             )
@@ -370,6 +422,12 @@ def main() -> int:
                 log("[builder stderr]\n" + stderr[-2000:])
             if code != 0:
                 raise RuntimeError(f"Builder agent exited with code {code}")
+
+            unresolved = unmerged_files()
+            if unresolved:
+                raise RuntimeError(
+                    "Builder left unresolved merge conflicts: " + ", ".join(unresolved)
+                )
 
             scope = run(
                 [
@@ -386,7 +444,7 @@ def main() -> int:
             if scope.returncode != 0:
                 raise RuntimeError("Builder changed files outside the allowed scope")
 
-            if not git_has_changes():
+            if not git_has_changes() and not merge_in_progress():
                 feedback = TEMP / f"feedback-{attempt}.md"
                 feedback.write_text(
                     "Builder produced no working-tree changes on this attempt. "
@@ -407,6 +465,39 @@ def main() -> int:
             )
             run(["git", "commit", "-m", message])
             has_commit = True
+
+            merge_status, conflicts, merge_output = merge_latest_main()
+            if merge_output:
+                log(merge_output)
+            if merge_status == "error":
+                raise RuntimeError(f"Could not merge latest origin/main: {merge_output}")
+            if merge_status == "conflict":
+                log(
+                    "Merge conflict with origin/main after Builder changes: "
+                    + ", ".join(conflicts)
+                )
+                run(["git", "merge", "--abort"], check=False)
+                if attempt == MAX_ATTEMPTS:
+                    raise RuntimeError(
+                        "Merge conflict with latest origin/main in: " + ", ".join(conflicts)
+                    )
+                feedback = TEMP / f"feedback-{attempt}.md"
+                feedback.write_text(
+                    "\n".join(
+                        [
+                            "Latest `origin/main` conflicts with this implementation.",
+                            "",
+                            "Conflicted files:",
+                            *[f"- `{path}`" for path in conflicts],
+                            "",
+                            "On the next attempt the wrapper will merge `origin/main` again and leave the conflict for you to resolve while preserving both changes.",
+                        ]
+                    ),
+                    encoding="utf-8",
+                )
+                set_state("build")
+                continue
+
             head_sha = run(["git", "rev-parse", "HEAD"]).stdout.strip()
             run(["git", "push", "--force", "origin", f"HEAD:{BRANCH}"])
 
