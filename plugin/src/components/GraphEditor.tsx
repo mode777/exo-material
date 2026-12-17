@@ -1,7 +1,16 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent } from 'react'
 import { NODE_DEFINITIONS, getNodeDefinition } from '../graph/catalog'
-import { addConnection, addNode, moveNode, removeNode, updateNodeParams } from '../graph/project'
+import {
+  addConnection,
+  addNode,
+  moveNode,
+  removeConnection,
+  removeNode,
+  updateNodeParams,
+} from '../graph/project'
 import type { MaterialProject, ParamValue, PortRef } from '../graph/types'
+import { checkNewConnection } from '../graph/validate'
 import type { PickMaterialFolderResult } from '../materialPicker'
 import { NODE_WIDTH, portCenterY } from './graphLayout'
 import { NodeCard } from './NodeCard'
@@ -12,6 +21,12 @@ interface GraphEditorProps {
   selectedNodeId: string | null
   onSelectNode: (nodeId: string | null) => void
   pickMaterialFolder?: () => Promise<PickMaterialFolderResult>
+}
+
+type PortDirection = 'input' | 'output'
+
+interface PortRefWithDirection extends PortRef {
+  direction: PortDirection
 }
 
 interface NodePosition {
@@ -25,6 +40,32 @@ interface DragState {
   startY: number
   originX: number
   originY: number
+}
+
+interface PortDragTracking {
+  start: PortRefWithDirection
+  startClientX: number
+  startClientY: number
+  active: boolean
+  pointer: { x: number; y: number } | null
+  target: PortRefWithDirection | null
+  targetError: string | null
+  from: PortRef | null
+  to: PortRef | null
+}
+
+interface ActivePortDrag {
+  start: PortRefWithDirection
+  pointer: { x: number; y: number }
+  target: PortRefWithDirection | null
+  targetError: string | null
+}
+
+const PORT_DRAG_THRESHOLD = 4
+
+function wirePath(fromX: number, fromY: number, toX: number, toY: number): string {
+  const curve = Math.max(40, Math.abs(toX - fromX) / 2)
+  return `M ${fromX} ${fromY} C ${fromX + curve} ${fromY}, ${toX - curve} ${toY}, ${toX} ${toY}`
 }
 
 function buildWires(
@@ -53,13 +94,53 @@ function buildWires(
     const sy = sourcePosition.y + portCenterY(outputIndex)
     const tx = targetPosition.x
     const ty = targetPosition.y + portCenterY(inputIndex)
-    const curve = Math.max(40, Math.abs(tx - sx) / 2)
     wires.push({
       id: connection.id,
-      d: `M ${sx} ${sy} C ${sx + curve} ${sy}, ${tx - curve} ${ty}, ${tx} ${ty}`,
+      d: wirePath(sx, sy, tx, ty),
     })
   }
   return wires
+}
+
+function findPortAnchor(
+  project: MaterialProject,
+  positions: Map<string, NodePosition>,
+  ref: PortRefWithDirection,
+): { x: number; y: number } | null {
+  const node = project.nodes.find((item) => item.id === ref.nodeId)
+  if (!node) return null
+  const position = positions.get(node.id)
+  if (!position) return null
+  const definition = getNodeDefinition(node.type)
+  if (!definition) return null
+  const ports = ref.direction === 'input' ? definition.inputs : definition.outputs
+  const index = ports.findIndex((port) => port.id === ref.portId)
+  if (index < 0) return null
+  return {
+    x: ref.direction === 'input' ? position.x : position.x + NODE_WIDTH,
+    y: position.y + portCenterY(index),
+  }
+}
+
+function portFromTarget(target: EventTarget | null): PortRefWithDirection | null {
+  if (!(target instanceof Element)) return null
+  const element = target.closest('[data-port-id]')
+  if (!(element instanceof HTMLElement)) return null
+  const nodeId = element.dataset.portNodeId
+  const portId = element.dataset.portId
+  const direction = element.dataset.portDirection
+  if (!nodeId || !portId || (direction !== 'input' && direction !== 'output')) return null
+  return { nodeId, portId, direction }
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  const element = target.closest('input, select, textarea, [contenteditable]')
+  if (!element) return false
+  const tag = element.tagName.toLowerCase()
+  if (tag === 'input' || tag === 'select' || tag === 'textarea') return true
+  const contentEditable = element.getAttribute('contenteditable')
+  return contentEditable !== null && contentEditable.toLowerCase() !== 'false'
 }
 
 export function GraphEditor({
@@ -74,10 +155,17 @@ export function GraphEditor({
   const [message, setMessage] = useState<string | null>(null)
   const [pickingNodeId, setPickingNodeId] = useState<string | null>(null)
   const pickingRef = useRef<string | null>(null)
+  const [selectedConnectionId, setSelectedConnectionId] = useState<string | null>(null)
+  const [portDrag, setPortDrag] = useState<ActivePortDrag | null>(null)
   const [dragPosition, setDragPosition] = useState<{ nodeId: string; x: number; y: number } | null>(
     null,
   )
   const dragRef = useRef<DragState | null>(null)
+  const canvasRef = useRef<HTMLDivElement | null>(null)
+  const portDragRef = useRef<PortDragTracking | null>(null)
+  const portDragCleanupRef = useRef<(() => void) | null>(null)
+  const suppressPortClickRef = useRef(false)
+  const suppressClickTimerRef = useRef<number | null>(null)
   const projectRef = useRef(project)
   projectRef.current = project
   const onChangeRef = useRef(onChange)
@@ -91,13 +179,114 @@ export function GraphEditor({
     })
   }
   const wires = buildWires(project, positions)
+  const selectedConnectionExists =
+    selectedConnectionId !== null &&
+    project.connections.some((connection) => connection.id === selectedConnectionId)
+
+  let pendingWire: { d: string; forbidden: boolean; freePoint: { x: number; y: number } } | null =
+    null
+  if (portDrag) {
+    const startAnchor = findPortAnchor(project, positions, portDrag.start)
+    if (startAnchor) {
+      const targetAnchor =
+        portDrag.target && portDrag.target.direction !== portDrag.start.direction
+          ? findPortAnchor(project, positions, portDrag.target)
+          : null
+      const freePoint = targetAnchor ?? portDrag.pointer
+      const from = portDrag.start.direction === 'output' ? startAnchor : freePoint
+      const to = portDrag.start.direction === 'output' ? freePoint : startAnchor
+      pendingWire = {
+        d: wirePath(from.x, from.y, to.x, to.y),
+        forbidden: Boolean(portDrag.targetError),
+        freePoint,
+      }
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      portDragCleanupRef.current?.()
+      portDragCleanupRef.current = null
+      portDragRef.current = null
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current)
+        suppressClickTimerRef.current = null
+      }
+    }
+  }, [])
+
+  useEffect(() => {
+    if (
+      selectedConnectionId &&
+      !project.connections.some((connection) => connection.id === selectedConnectionId)
+    ) {
+      setSelectedConnectionId(null)
+    }
+  }, [project, selectedConnectionId])
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (!selectedConnectionId) return
+      if (!project.connections.some((connection) => connection.id === selectedConnectionId)) return
+      if (isEditableTarget(event.target)) return
+      event.preventDefault()
+      setMessage(null)
+      onChange(removeConnection(project, selectedConnectionId))
+      setSelectedConnectionId(null)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onChange, project, selectedConnectionId])
+
+  const clientToCanvas = (clientX: number, clientY: number): { x: number; y: number } => {
+    const canvas = canvasRef.current
+    if (!canvas) return { x: clientX, y: clientY }
+    const rect = canvas.getBoundingClientRect()
+    return {
+      x: clientX - rect.left + canvas.scrollLeft,
+      y: clientY - rect.top + canvas.scrollTop,
+    }
+  }
+
+  const evaluateConnectionTarget = (
+    start: PortRefWithDirection,
+    target: PortRefWithDirection | null,
+  ): { targetError: string | null; from: PortRef | null; to: PortRef | null } => {
+    if (!target) return { targetError: null, from: null, to: null }
+    if (target.direction === start.direction) {
+      return {
+        targetError: `Cannot connect two ${start.direction} ports.`,
+        from: null,
+        to: null,
+      }
+    }
+    const from =
+      start.direction === 'output'
+        ? { nodeId: start.nodeId, portId: start.portId }
+        : { nodeId: target.nodeId, portId: target.portId }
+    const to =
+      start.direction === 'output'
+        ? { nodeId: target.nodeId, portId: target.portId }
+        : { nodeId: start.nodeId, portId: start.portId }
+    return {
+      targetError: checkNewConnection(projectRef.current, from, to),
+      from,
+      to,
+    }
+  }
 
   const handleAddNode = () => {
     setMessage(null)
     onChange(addNode(project, nodeType))
   }
 
-  const handlePortClick = (nodeId: string, portId: string, direction: 'input' | 'output') => {
+  const handlePortClick = (nodeId: string, portId: string, direction: PortDirection) => {
+    if (suppressPortClickRef.current) {
+      suppressPortClickRef.current = false
+      return
+    }
     if (direction === 'output') {
       setMessage(null)
       if (pending?.nodeId === nodeId && pending.portId === portId) {
@@ -119,6 +308,139 @@ export function GraphEditor({
     }
     setMessage(null)
     onChange(result.project)
+  }
+
+  const handlePortMouseDown = (
+    nodeId: string,
+    portId: string,
+    direction: PortDirection,
+    event: ReactMouseEvent<HTMLButtonElement>,
+  ) => {
+    if (event.button !== 0) return
+    event.stopPropagation()
+    event.preventDefault()
+
+    portDragCleanupRef.current?.()
+    portDragCleanupRef.current = null
+    portDragRef.current = null
+    setPortDrag(null)
+    suppressPortClickRef.current = false
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current)
+      suppressClickTimerRef.current = null
+    }
+
+    const current: PortDragTracking = {
+      start: { nodeId, portId, direction },
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      active: false,
+      pointer: null,
+      target: null,
+      targetError: null,
+      from: null,
+      to: null,
+    }
+    portDragRef.current = current
+
+    function setCurrentTarget(target: PortRefWithDirection | null) {
+      const evaluation = evaluateConnectionTarget(current.start, target)
+      current.target = target
+      current.targetError = evaluation.targetError
+      current.from = evaluation.from
+      current.to = evaluation.to
+    }
+
+    function syncActiveState(pointer: { x: number; y: number }) {
+      setPortDrag({
+        start: current.start,
+        pointer,
+        target: current.target,
+        targetError: current.targetError,
+      })
+    }
+
+    function cleanup() {
+      window.removeEventListener('mousemove', handleMove)
+      window.removeEventListener('mouseup', handleUp)
+      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('blur', handleBlur)
+      if (portDragRef.current === current) portDragRef.current = null
+      if (portDragCleanupRef.current === cleanup) portDragCleanupRef.current = null
+    }
+
+    function cancel() {
+      cleanup()
+      setPortDrag(null)
+    }
+
+    function handleMove(moveEvent: MouseEvent) {
+      if (portDragRef.current !== current) return
+      if (!current.active) {
+        const dx = moveEvent.clientX - current.startClientX
+        const dy = moveEvent.clientY - current.startClientY
+        if (Math.hypot(dx, dy) < PORT_DRAG_THRESHOLD) return
+        current.active = true
+        suppressPortClickRef.current = true
+        setPending(null)
+        setMessage(null)
+      }
+      const pointer = clientToCanvas(moveEvent.clientX, moveEvent.clientY)
+      current.pointer = pointer
+      setCurrentTarget(portFromTarget(moveEvent.target))
+      syncActiveState(pointer)
+    }
+
+    function handleUp(upEvent: MouseEvent) {
+      if (portDragRef.current !== current) return
+      if (!current.active) {
+        cleanup()
+        return
+      }
+      const releaseTarget = portFromTarget(upEvent.target) ?? current.target
+      const evaluation = evaluateConnectionTarget(current.start, releaseTarget)
+      cleanup()
+      setPortDrag(null)
+      suppressPortClickRef.current = true
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current)
+      }
+      suppressClickTimerRef.current = window.setTimeout(() => {
+        suppressPortClickRef.current = false
+        suppressClickTimerRef.current = null
+      }, 0)
+      if (!releaseTarget) return
+      if (evaluation.targetError) {
+        setMessage(evaluation.targetError)
+        return
+      }
+      if (!evaluation.from || !evaluation.to) return
+      const result = addConnection(projectRef.current, evaluation.from, evaluation.to)
+      if (!result.ok) {
+        setMessage(result.error)
+        return
+      }
+      setMessage(null)
+      onChangeRef.current(result.project)
+    }
+
+    function handleKeyDown(keyEvent: KeyboardEvent) {
+      if (keyEvent.key !== 'Escape') return
+      if (portDragRef.current !== current) return
+      keyEvent.preventDefault()
+      cancel()
+    }
+
+    function handleBlur() {
+      if (portDragRef.current !== current) return
+      cancel()
+    }
+
+    portDragCleanupRef.current = cleanup
+    window.addEventListener('mousemove', handleMove)
+    window.addEventListener('mouseup', handleUp)
+    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('blur', handleBlur)
   }
 
   const handleStartDrag = (
@@ -171,6 +493,17 @@ export function GraphEditor({
     setMessage(null)
     if (selectedNodeId === nodeId) onSelectNode(null)
     onChange(removeNode(project, nodeId))
+  }
+
+  const handleRemoveSelectedConnection = () => {
+    if (!selectedConnectionId) return
+    if (!project.connections.some((connection) => connection.id === selectedConnectionId)) {
+      setSelectedConnectionId(null)
+      return
+    }
+    setMessage(null)
+    onChange(removeConnection(project, selectedConnectionId))
+    setSelectedConnectionId(null)
   }
 
   const handleParamChange = (nodeId: string, key: string, value: ParamValue) => {
@@ -230,6 +563,11 @@ export function GraphEditor({
             </button>
           </>
         ) : null}
+        {selectedConnectionExists ? (
+          <button type="button" onClick={handleRemoveSelectedConnection}>
+            Remove selected connection
+          </button>
+        ) : null}
       </div>
 
       {message ? (
@@ -239,15 +577,68 @@ export function GraphEditor({
       ) : null}
 
       <div
-        className="graph-canvas"
+        ref={canvasRef}
+        className={`graph-canvas${portDrag ? ' connection-dragging' : ''}${
+          portDrag?.targetError ? ' connection-drop-forbidden' : ''
+        }`}
+        data-connection-drag={portDrag ? 'active' : undefined}
         onMouseDown={(event) => {
-          if (event.target === event.currentTarget) onSelectNode(null)
+          if (event.target === event.currentTarget) {
+            onSelectNode(null)
+            setSelectedConnectionId(null)
+          }
+        }}
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            setSelectedConnectionId(null)
+          }
         }}
       >
         <svg className="graph-wires" width="1800" height="1200" aria-hidden="true">
-          {wires.map((wire) => (
-            <path key={wire.id} className="wire" d={wire.d} data-connection-id={wire.id} />
-          ))}
+          {wires.map((wire) => {
+            const selected = selectedConnectionId === wire.id
+            return (
+              <g
+                key={wire.id}
+                className={`wire-group${selected ? ' selected' : ''}`}
+                data-connection-id={wire.id}
+                data-selected={selected ? 'true' : undefined}
+              >
+                <path
+                  className="wire-hit"
+                  d={wire.d}
+                  data-connection-id={wire.id}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setSelectedConnectionId(wire.id)
+                  }}
+                />
+                <path
+                  className={`wire${selected ? ' selected' : ''}`}
+                  d={wire.d}
+                  data-connection-id={wire.id}
+                  data-selected={selected ? 'true' : undefined}
+                />
+              </g>
+            )
+          })}
+          {pendingWire ? (
+            <path
+              className={`wire wire-pending${pendingWire.forbidden ? ' forbidden' : ''}`}
+              d={pendingWire.d}
+              data-pending-wire="true"
+            />
+          ) : null}
+          {pendingWire?.forbidden ? (
+            <text
+              className="wire-blocked-icon"
+              x={pendingWire.freePoint.x + 4}
+              y={pendingWire.freePoint.y - 4}
+              aria-hidden="true"
+            >
+              ⊘
+            </text>
+          ) : null}
         </svg>
         {project.nodes.map((node) => {
           const position = positions.get(node.id) ?? { x: node.x, y: node.y }
@@ -273,6 +664,18 @@ export function GraphEditor({
               </div>
             )
           }
+          const draggedPortKey =
+            portDrag && portDrag.start.nodeId === node.id
+              ? `${portDrag.start.direction === 'input' ? 'in' : 'out'}:${portDrag.start.portId}`
+              : null
+          const dragTargetPort =
+            portDrag?.target && portDrag.target.nodeId === node.id
+              ? {
+                  portId: portDrag.target.portId,
+                  direction: portDrag.target.direction,
+                  valid: !portDrag.targetError,
+                }
+              : null
           return (
             <NodeCard
               key={node.id}
@@ -284,11 +687,16 @@ export function GraphEditor({
               pendingPortId={
                 pending?.nodeId === node.id ? `out:${pending.portId}` : null
               }
+              draggedPortKey={draggedPortKey}
+              dragTargetPort={dragTargetPort}
               onSelect={() => onSelectNode(node.id)}
               onStartDrag={(event) => handleStartDrag(node.id, event)}
               onDelete={() => handleDelete(node.id)}
               onParamChange={(key, value) => handleParamChange(node.id, key, value)}
               onPortClick={(portId, direction) => handlePortClick(node.id, portId, direction)}
+              onPortMouseDown={(portId, direction, event) =>
+                handlePortMouseDown(node.id, portId, direction, event)
+              }
               pickingMaterial={pickingNodeId === node.id}
               onPickMaterial={() => {
                 void handlePickMaterial(node.id)
