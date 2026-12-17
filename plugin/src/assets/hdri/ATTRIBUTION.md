@@ -1,15 +1,16 @@
 # Bundled HDRI lighting asset
 
-- File: `procedural-sky-1k.hdr`
+- File: `kloppenheim_02_1k.hdr`
 - Format: Radiance RGBE (`.hdr`), 1024×512 equirectangular (1k)
-- Asset id: `procedural-sky-1k`
-- Source: locally synthesized procedural sky environment bundled with the plugin
-  (no runtime network fetch; the pixels are not copied from a remote file)
-- Poly Haven reference: `kloppenheim_02` (1k),
-  <https://polyhaven.com/a/kloppenheim_02>
-- License: CC0-1.0 (public domain dedication), compatible with Poly Haven's CC0
-  assets and with the plugin's bundled-asset workflow
+- Asset id: `kloppenheim_02`
+- Source API: <https://api.polyhaven.com/files/kloppenheim_02>
+- Download URL: <https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloppenheim_02_1k.hdr>
+- Asset page: <https://polyhaven.com/a/kloppenheim_02>
+- Provider: Poly Haven (<https://polyhaven.com>)
+- License: CC0 1.0 Universal public domain dedication
+  (<https://creativecommons.org/publicdomain/zero/1.0/>)
 
-This asset is committed to the repository and imported through Vite's asset URL
-handling so the production build serves it from the plugin base path. Runtime
-rendering never downloads lighting data from the network.
+The 1k CC0 Radiance HDRI was downloaded from Poly Haven's public API during
+implementation and committed to the repository. It is imported through Vite's
+asset URL handling so the production build serves it from the plugin base path.
+Runtime rendering never downloads lighting data from the network.

@@ -50,7 +50,7 @@ function makeSyntheticHdr(): Uint8Array {
 
 describe('Radiance HDRI decoding', () => {
   it('decodes the bundled 1k HDRI asset', () => {
-    const bytes = new Uint8Array(readFileSync(join(assetsRoot, 'procedural-sky-1k.hdr')))
+    const bytes = new Uint8Array(readFileSync(join(assetsRoot, 'kloppenheim_02_1k.hdr')))
     const decoded = decodeRadianceHdr(bytes)
     expect(decoded.ok).toBe(true)
     if (!decoded.ok) return

@@ -1,4 +1,4 @@
-import bundledHdriUrl from '../assets/hdri/procedural-sky-1k.hdr?url'
+import bundledHdriUrl from '../assets/hdri/kloppenheim_02_1k.hdr?url'
 
 export const BUNDLED_HDRI_URL = bundledHdriUrl
 
