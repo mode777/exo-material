@@ -201,6 +201,36 @@ select {
   stroke-width: 2;
 }
 
+.wire-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.wire-group.selected .wire,
+.wire.selected {
+  stroke: var(--exo-warning);
+  stroke-width: 4;
+}
+
+.wire-pending {
+  stroke: var(--exo-focus);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.wire-pending.forbidden {
+  stroke: var(--exo-danger);
+}
+
+.wire-blocked-icon {
+  fill: var(--exo-danger);
+  font-size: 16px;
+  font-weight: 700;
+}
+
 .node-card {
   position: absolute;
   border: 1px solid var(--exo-border);
@@ -287,6 +317,32 @@ select {
 .port.pending {
   border-color: var(--exo-focus);
   background: var(--exo-surface-hover);
+}
+
+.port.dragging {
+  border-color: var(--exo-accent);
+  background: var(--exo-surface-hover);
+}
+
+.port.drop-valid {
+  border-color: var(--exo-success);
+  background: var(--exo-surface-hover);
+}
+
+.port.drop-forbidden {
+  border-color: var(--exo-danger);
+  background: var(--exo-surface-hover);
+  cursor: not-allowed;
+}
+
+.port-blocked {
+  flex: none;
+  color: var(--exo-danger);
+  font-size: 0.85em;
+}
+
+.graph-canvas.connection-drop-forbidden {
+  cursor: not-allowed;
 }
 
 .port-label {

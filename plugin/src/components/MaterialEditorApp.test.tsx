@@ -623,3 +623,483 @@ describe('MaterialEditorApp graph editor', () => {
     expect(session.getState().dirty).toBe(false)
   })
 })
+
+function portButton(name: string): HTMLButtonElement {
+  return screen.getByRole('button', { name }) as HTMLButtonElement
+}
+
+function pendingWire(): SVGPathElement | null {
+  return document.querySelector('.wire-pending')
+}
+
+function wireFor(connectionId: string): SVGPathElement {
+  return document.querySelector(
+    `.wire[data-connection-id="${connectionId}"]`,
+  ) as SVGPathElement
+}
+
+function hitFor(connectionId: string): SVGPathElement {
+  return document.querySelector(
+    `.wire-hit[data-connection-id="${connectionId}"]`,
+  ) as SVGPathElement
+}
+
+function makeTwoConnectionProject(): MaterialProject {
+  return {
+    schemaVersion: 1,
+    nodes: [
+      { id: 'mat', type: 'material', x: 10, y: 20, params: { folder: '/rocks' } },
+      { id: 'out1', type: 'map-output', x: 300, y: 20, params: { map: 'baseColor' } },
+      { id: 'out2', type: 'map-output', x: 300, y: 220, params: { map: 'roughness' } },
+    ],
+    connections: [
+      {
+        id: 'connection-1',
+        from: { nodeId: 'mat', portId: 'diffuse' },
+        to: { nodeId: 'out1', portId: 'in' },
+      },
+      {
+        id: 'connection-2',
+        from: { nodeId: 'mat', portId: 'roughness' },
+        to: { nodeId: 'out2', portId: 'in' },
+      },
+    ],
+    exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+  }
+}
+
+describe('MaterialEditorApp drag-to-connect and wire editing', () => {
+  it('creates a connection by dragging from an output to an input', async () => {
+    const project = makeProject()
+    project.connections = []
+    const { session } = await renderEditor(project)
+    const outPort = portButton('mat output diffuse')
+    const inPort = portButton('out input in')
+
+    fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(inPort, { clientX: 300, clientY: 120 })
+    expect(pendingWire()).not.toBeNull()
+    expect(inPort.dataset.dropState).toBe('valid')
+    expect(inPort.className).toContain('drop-valid')
+    fireEvent.mouseUp(inPort, { clientX: 300, clientY: 120 })
+
+    expect(pendingWire()).toBeNull()
+    expect(projectFromSession(session).connections).toHaveLength(1)
+    expect(projectFromSession(session).connections[0]).toMatchObject({
+      from: { nodeId: 'mat', portId: 'diffuse' },
+      to: { nodeId: 'out', portId: 'in' },
+    })
+    expect(session.getState().dirty).toBe(true)
+  })
+
+  it('creates a connection by dragging from an input to an output', async () => {
+    const project = makeProject()
+    project.connections = []
+    const { session } = await renderEditor(project)
+    const inPort = portButton('out input in')
+    const outPort = portButton('mat output diffuse')
+
+    fireEvent.mouseDown(inPort, { button: 0, clientX: 300, clientY: 120 })
+    fireEvent.mouseMove(outPort, { clientX: 100, clientY: 100 })
+    fireEvent.mouseUp(outPort, { clientX: 100, clientY: 100 })
+
+    expect(pendingWire()).toBeNull()
+    expect(projectFromSession(session).connections).toHaveLength(1)
+    expect(projectFromSession(session).connections[0]).toMatchObject({
+      from: { nodeId: 'mat', portId: 'diffuse' },
+      to: { nodeId: 'out', portId: 'in' },
+    })
+    expect(session.getState().dirty).toBe(true)
+  })
+
+  it('moves the pending wire in canvas coordinates including scroll and snaps to ports', async () => {
+    const project = makeProject()
+    project.connections = []
+    await renderEditor(project)
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    Object.defineProperty(canvas, 'scrollLeft', { value: 30, configurable: true })
+    Object.defineProperty(canvas, 'scrollTop', { value: 15, configurable: true })
+    const rectSpy = vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 10,
+      top: 20,
+      right: 500,
+      bottom: 400,
+      width: 490,
+      height: 380,
+      x: 10,
+      y: 20,
+      toJSON: () => ({}),
+    })
+    const outPort = portButton('mat output diffuse')
+    const inPort = portButton('out input in')
+
+    fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(window, { clientX: 130, clientY: 90 })
+    expect(pendingWire()?.getAttribute('d')).toBe('M 240 72 C 285 72, 105 85, 150 85')
+
+    fireEvent.mouseMove(inPort, { clientX: 300, clientY: 120 })
+    expect(pendingWire()?.getAttribute('d')).toBe('M 240 72 C 280 72, 260 72, 300 72')
+    expect(inPort.className).toContain('drop-valid')
+    fireEvent.mouseUp(window, { clientX: 300, clientY: 120 })
+    rectSpy.mockRestore()
+  })
+
+  it('cancels a pending wire on Escape without changing the project', async () => {
+    const project = makeProject()
+    project.connections = []
+    const { session } = await renderEditor(project)
+    const outPort = portButton('mat output diffuse')
+
+    fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(window, { clientX: 200, clientY: 150 })
+    expect(pendingWire()).not.toBeNull()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(pendingWire()).toBeNull()
+    fireEvent.mouseUp(window, { clientX: 200, clientY: 150 })
+    expect(projectFromSession(session).connections).toEqual([])
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('cancels a pending wire on window blur without changing the project', async () => {
+    const project = makeProject()
+    project.connections = []
+    const { session } = await renderEditor(project)
+    const outPort = portButton('mat output diffuse')
+
+    fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(window, { clientX: 200, clientY: 150 })
+    expect(pendingWire()).not.toBeNull()
+    fireEvent.blur(window)
+    expect(pendingWire()).toBeNull()
+    expect(session.getState().dirty).toBe(false)
+    expect(projectFromSession(session).connections).toEqual([])
+  })
+
+  it('cancels a pending wire when released on empty canvas', async () => {
+    const project = makeProject()
+    project.connections = []
+    const { session } = await renderEditor(project)
+    const outPort = portButton('mat output diffuse')
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+
+    fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(canvas, { clientX: 200, clientY: 150 })
+    expect(pendingWire()).not.toBeNull()
+    fireEvent.mouseUp(canvas, { clientX: 200, clientY: 150 })
+    expect(pendingWire()).toBeNull()
+    expect(projectFromSession(session).connections).toEqual([])
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('shows a forbidden state for port-kind mismatch and reports the validation error', async () => {
+    const project: MaterialProject = {
+      schemaVersion: 1,
+      nodes: [
+        { id: 'noise', type: 'noise', x: 0, y: 0, params: { scale: 8, octaves: 4, seed: 0 } },
+        { id: 'blur', type: 'blur', x: 250, y: 0, params: { radius: 4 } },
+      ],
+      connections: [],
+      exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+    }
+    const { session } = await renderEditor(project)
+    const before = session.getState().content
+    const source = portButton('noise output out')
+    const target = portButton('blur input in')
+
+    fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
+    expect(target.dataset.dropState).toBe('forbidden')
+    expect(target.className).toContain('drop-forbidden')
+    expect(target.querySelector('.port-blocked')?.textContent).toBe('⊘')
+    expect(pendingWire()?.getAttribute('class')).toContain('forbidden')
+    expect(document.querySelector('.wire-blocked-icon')?.textContent).toBe('⊘')
+    fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
+
+    expect(screen.getByRole('alert').textContent).toMatch(/Cannot connect gray output/)
+    expect(session.getState().content).toBe(before)
+    expect(pendingWire()).toBeNull()
+  })
+
+  it('shows a forbidden state for Map Output map-kind mismatch', async () => {
+    const project = makeProject()
+    project.connections = []
+    const { session } = await renderEditor(project)
+    const before = session.getState().content
+    const source = portButton('mat output roughness')
+    const target = portButton('out input in')
+
+    fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
+    expect(target.dataset.dropState).toBe('forbidden')
+    fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
+
+    expect(screen.getByRole('alert').textContent).toMatch(/expects a color/)
+    expect(session.getState().content).toBe(before)
+  })
+
+  it('shows a forbidden state for duplicate connections', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState().content
+    const source = portButton('mat output diffuse')
+    const target = portButton('out input in')
+
+    fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
+    expect(target.dataset.dropState).toBe('forbidden')
+    fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
+
+    expect(screen.getByRole('alert').textContent).toMatch(/already exists/)
+    expect(session.getState().content).toBe(before)
+    expect(projectFromSession(session).connections).toHaveLength(1)
+  })
+
+  it('shows a forbidden state for cyclic connections', async () => {
+    const project: MaterialProject = {
+      schemaVersion: 1,
+      nodes: [
+        { id: 'blur1', type: 'blur', x: 0, y: 0, params: { radius: 4 } },
+        { id: 'blur2', type: 'blur', x: 250, y: 0, params: { radius: 4 } },
+      ],
+      connections: [
+        {
+          id: 'connection-1',
+          from: { nodeId: 'blur1', portId: 'out' },
+          to: { nodeId: 'blur2', portId: 'in' },
+        },
+      ],
+      exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+    }
+    const { session } = await renderEditor(project)
+    const before = session.getState().content
+    const source = portButton('blur2 output out')
+    const target = portButton('blur1 input in')
+
+    fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
+    expect(target.dataset.dropState).toBe('forbidden')
+    fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
+
+    expect(screen.getByRole('alert').textContent).toMatch(/cycle/)
+    expect(session.getState().content).toBe(before)
+  })
+
+  it('shows a forbidden state for same-direction ports', async () => {
+    const project = makeProject()
+    project.connections = []
+    project.nodes.push({ id: 'blur', type: 'blur', x: 300, y: 250, params: { radius: 4 } })
+    const { session } = await renderEditor(project)
+    const before = session.getState().content
+
+    const outputSource = portButton('mat output diffuse')
+    const outputTarget = portButton('mat output normal')
+    fireEvent.mouseDown(outputSource, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(outputTarget, { clientX: 200, clientY: 140 })
+    expect(outputTarget.dataset.dropState).toBe('forbidden')
+    fireEvent.mouseUp(outputTarget, { clientX: 200, clientY: 140 })
+    expect(screen.getByRole('alert').textContent).toMatch(/two output ports/)
+    expect(session.getState().content).toBe(before)
+
+    const inputSource = portButton('out input in')
+    const inputTarget = portButton('blur input in')
+    fireEvent.mouseDown(inputSource, { button: 0, clientX: 300, clientY: 120 })
+    fireEvent.mouseMove(inputTarget, { clientX: 400, clientY: 300 })
+    expect(inputTarget.dataset.dropState).toBe('forbidden')
+    fireEvent.mouseUp(inputTarget, { clientX: 400, clientY: 300 })
+    expect(screen.getByRole('alert').textContent).toMatch(/two input ports/)
+    expect(session.getState().content).toBe(before)
+  })
+
+  it('keeps click-to-connect working for sub-threshold pointer movement', async () => {
+    const project = makeProject()
+    project.connections = []
+    const { session } = await renderEditor(project)
+    const outPort = portButton('mat output diffuse')
+    const inPort = portButton('out input in')
+
+    fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(window, { clientX: 102, clientY: 101 })
+    fireEvent.mouseUp(window, { clientX: 102, clientY: 101 })
+    expect(pendingWire()).toBeNull()
+    fireEvent.click(outPort)
+    expect(screen.getByText(/Connecting from mat \(diffuse\)/)).toBeTruthy()
+    fireEvent.click(inPort)
+    expect(projectFromSession(session).connections).toHaveLength(1)
+  })
+
+  it('suppresses the follow-up click after a drag and clears pending state and messages', async () => {
+    const project = makeProject()
+    project.connections = []
+    const { session } = await renderEditor(project)
+    const outPort = portButton('mat output diffuse')
+    const inPort = portButton('out input in')
+
+    fireEvent.click(portButton('mat output normal'))
+    fireEvent.click(inPort)
+    expect(screen.getByRole('alert').textContent).toMatch(/expects a color/)
+    fireEvent.click(outPort)
+    expect(screen.getByText(/Connecting from mat \(diffuse\)/)).toBeTruthy()
+
+    fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(inPort, { clientX: 300, clientY: 120 })
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/Connecting from/)).toBeNull()
+    fireEvent.mouseUp(inPort, { clientX: 300, clientY: 120 })
+
+    fireEvent.click(outPort)
+    expect(screen.queryByText(/Connecting from/)).toBeNull()
+    expect(projectFromSession(session).connections).toHaveLength(1)
+
+    fireEvent.click(portButton('mat output normal'))
+    expect(screen.getByText(/Connecting from mat \(normal\)/)).toBeTruthy()
+  })
+
+  it('selects and highlights a wire without selecting a node', async () => {
+    await renderEditor(makeProject())
+    expect(wireFor('connection-1').classList.contains('selected')).toBe(false)
+
+    fireEvent.click(hitFor('connection-1'))
+    expect(wireFor('connection-1').classList.contains('selected')).toBe(true)
+    expect(wireFor('connection-1').getAttribute('data-selected')).toBe('true')
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+  })
+
+  it('switches wire selection when another wire is clicked', async () => {
+    await renderEditor(makeTwoConnectionProject())
+    fireEvent.click(hitFor('connection-1'))
+    expect(wireFor('connection-1').classList.contains('selected')).toBe(true)
+    fireEvent.click(hitFor('connection-2'))
+    expect(wireFor('connection-1').classList.contains('selected')).toBe(false)
+    expect(wireFor('connection-2').classList.contains('selected')).toBe(true)
+    expect(document.querySelectorAll('.wire.selected')).toHaveLength(1)
+  })
+
+  it('clears wire selection when the canvas background is clicked', async () => {
+    await renderEditor(makeProject())
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+
+    fireEvent.click(hitFor('connection-1'))
+    expect(wireFor('connection-1').classList.contains('selected')).toBe(true)
+    fireEvent.mouseDown(canvas)
+    expect(document.querySelector('.wire.selected')).toBeNull()
+
+    fireEvent.click(hitFor('connection-1'))
+    expect(wireFor('connection-1').classList.contains('selected')).toBe(true)
+    fireEvent.click(canvas)
+    expect(document.querySelector('.wire.selected')).toBeNull()
+  })
+
+  it('clears stale wire selection after sidebar removal', async () => {
+    const { session } = await renderEditor(makeProject())
+    fireEvent.click(hitFor('connection-1'))
+    expect(screen.getByRole('button', { name: 'Remove selected connection' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove connection connection-1' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Remove selected connection' })).toBeNull()
+    })
+    expect(document.querySelector('.wire.selected')).toBeNull()
+    expect(projectFromSession(session).connections).toEqual([])
+  })
+
+  it('clears stale wire selection after node deletion', async () => {
+    const { session } = await renderEditor(makeProject())
+    fireEvent.click(hitFor('connection-1'))
+    expect(screen.getByRole('button', { name: 'Remove selected connection' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete out' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Remove selected connection' })).toBeNull()
+    })
+    expect(document.querySelector('.wire.selected')).toBeNull()
+    expect(projectFromSession(session).connections).toEqual([])
+  })
+
+  it('clears stale wire selection after an external project reload', async () => {
+    const { bridge } = await renderEditor(makeProject())
+    fireEvent.click(hitFor('connection-1'))
+    expect(screen.getByRole('button', { name: 'Remove selected connection' })).toBeTruthy()
+
+    const reloaded = makeProject()
+    reloaded.connections = []
+    bridge.text = serializeProject(reloaded)
+    bridge.version = 'v2'
+    await act(async () => {
+      bridge.emitFileChanged({ path: '/materials/rock.material.json', kind: 'changed', version: 'v2' })
+      await Promise.resolve()
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Remove selected connection' })).toBeNull()
+    })
+    expect(document.querySelector('.wire.selected')).toBeNull()
+  })
+
+  it('deletes the selected connection with Delete and clears selection', async () => {
+    const { session } = await renderEditor(makeProject())
+    fireEvent.click(hitFor('connection-1'))
+
+    fireEvent.keyDown(window, { key: 'Delete' })
+    expect(projectFromSession(session).connections).toEqual([])
+    expect(session.getState().dirty).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Remove selected connection' })).toBeNull()
+    expect(document.querySelector('.wire.selected')).toBeNull()
+  })
+
+  it('deletes the selected connection with Backspace and clears selection', async () => {
+    const { session } = await renderEditor(makeProject())
+    fireEvent.click(hitFor('connection-1'))
+
+    fireEvent.keyDown(window, { key: 'Backspace' })
+    expect(projectFromSession(session).connections).toEqual([])
+    expect(session.getState().dirty).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Remove selected connection' })).toBeNull()
+    expect(document.querySelector('.wire.selected')).toBeNull()
+  })
+
+  it('removes the selected connection from the toolbar and keeps sidebar removal', async () => {
+    const { session } = await renderEditor(makeProject())
+    fireEvent.click(hitFor('connection-1'))
+    expect(screen.getByRole('button', { name: 'Remove connection connection-1' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove selected connection' }))
+    expect(projectFromSession(session).connections).toEqual([])
+    expect(session.getState().dirty).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Remove selected connection' })).toBeNull()
+  })
+
+  it('ignores Delete and Backspace while editing node parameters', async () => {
+    const { session } = await renderEditor(makeProject())
+    fireEvent.click(hitFor('connection-1'))
+    const before = session.getState().content
+
+    const folderInput = screen.getByLabelText('Material folder')
+    fireEvent.keyDown(folderInput, { key: 'Backspace' })
+    fireEvent.keyDown(folderInput, { key: 'Delete' })
+    const outCard = document.querySelector('[data-node-id="out"]') as HTMLElement
+    const mapSelect = within(outCard).getByLabelText('Map')
+    fireEvent.keyDown(mapSelect, { key: 'Delete' })
+
+    const editable = document.createElement('div')
+    editable.setAttribute('contenteditable', 'true')
+    document.body.appendChild(editable)
+    fireEvent.keyDown(editable, { key: 'Delete' })
+    fireEvent.keyDown(editable, { key: 'Backspace' })
+    editable.remove()
+
+    expect(projectFromSession(session).connections).toHaveLength(1)
+    expect(session.getState().content).toBe(before)
+    expect(session.getState().dirty).toBe(false)
+    expect(screen.getByRole('button', { name: 'Remove selected connection' })).toBeTruthy()
+  })
+
+  it('does nothing on Delete or Backspace when no wire is selected', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState().content
+
+    fireEvent.keyDown(window, { key: 'Delete' })
+    fireEvent.keyDown(window, { key: 'Backspace' })
+
+    expect(session.getState().content).toBe(before)
+    expect(session.getState().dirty).toBe(false)
+    expect(projectFromSession(session).connections).toHaveLength(1)
+  })
+})

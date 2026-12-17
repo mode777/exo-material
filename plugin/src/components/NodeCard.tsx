@@ -2,6 +2,12 @@ import type { MouseEvent as ReactMouseEvent } from 'react'
 import type { GraphNode, NodeDefinition, ParamDefinition, ParamValue } from '../graph/types'
 import { NODE_WIDTH } from './graphLayout'
 
+interface DragTargetPort {
+  portId: string
+  direction: 'input' | 'output'
+  valid: boolean
+}
+
 interface NodeCardProps {
   node: GraphNode
   definition: NodeDefinition
@@ -9,11 +15,18 @@ interface NodeCardProps {
   y: number
   selected: boolean
   pendingPortId: string | null
+  draggedPortKey?: string | null
+  dragTargetPort?: DragTargetPort | null
   onSelect: () => void
   onStartDrag: (event: ReactMouseEvent<HTMLDivElement>) => void
   onDelete: () => void
   onParamChange: (key: string, value: ParamValue) => void
   onPortClick: (portId: string, direction: 'input' | 'output') => void
+  onPortMouseDown?: (
+    portId: string,
+    direction: 'input' | 'output',
+    event: ReactMouseEvent<HTMLButtonElement>,
+  ) => void
   pickingMaterial?: boolean
   onPickMaterial?: () => void
 }
@@ -80,14 +93,34 @@ export function NodeCard({
   y,
   selected,
   pendingPortId,
+  draggedPortKey = null,
+  dragTargetPort = null,
   onSelect,
   onStartDrag,
   onDelete,
   onParamChange,
   onPortClick,
+  onPortMouseDown,
   pickingMaterial = false,
   onPickMaterial,
 }: NodeCardProps) {
+  const portState = (portId: string, direction: 'input' | 'output') => {
+    const key = `${direction === 'input' ? 'in' : 'out'}:${portId}`
+    const isTarget =
+      dragTargetPort?.portId === portId && dragTargetPort?.direction === direction
+    const isForbidden = Boolean(isTarget && dragTargetPort && !dragTargetPort.valid)
+    const classes = ['port', `port-${direction}`]
+    if (pendingPortId === key) classes.push('pending')
+    if (draggedPortKey === key) classes.push('dragging')
+    if (isTarget) classes.push(dragTargetPort?.valid ? 'drop-valid' : 'drop-forbidden')
+    return {
+      className: classes.join(' '),
+      dropState:
+        isTarget && dragTargetPort ? (dragTargetPort.valid ? 'valid' : 'forbidden') : undefined,
+      isForbidden,
+    }
+  }
+
   return (
     <div
       className={`node-card${selected ? ' selected' : ''}`}
@@ -122,41 +155,77 @@ export function NodeCard({
 
       <div className="node-ports">
         <div className="node-port-column">
-          {definition.inputs.map((port) => (
-            <button
-              key={port.id}
-              type="button"
-              className={`port port-input${pendingPortId === `in:${port.id}` ? ' pending' : ''}`}
-              aria-label={`${node.id} input ${port.id}`}
-              onClick={(event) => {
-                event.stopPropagation()
-                onPortClick(port.id, 'input')
-              }}
-            >
-              <span className={`port-dot kind-${port.kind}`} aria-hidden="true" />
-              <span className="port-label">
-                {port.label}
-                {port.optional ? ' (optional)' : ''}
-              </span>
-            </button>
-          ))}
+          {definition.inputs.map((port) => {
+            const state = portState(port.id, 'input')
+            return (
+              <button
+                key={port.id}
+                type="button"
+                className={state.className}
+                aria-label={`${node.id} input ${port.id}`}
+                data-port-node-id={node.id}
+                data-port-id={port.id}
+                data-port-direction="input"
+                data-drop-state={state.dropState}
+                onMouseDown={(event) => {
+                  if (event.button !== 0) return
+                  event.stopPropagation()
+                  event.preventDefault()
+                  onPortMouseDown?.(port.id, 'input', event)
+                }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onPortClick(port.id, 'input')
+                }}
+              >
+                <span className={`port-dot kind-${port.kind}`} aria-hidden="true" />
+                <span className="port-label">
+                  {port.label}
+                  {port.optional ? ' (optional)' : ''}
+                </span>
+                {state.isForbidden ? (
+                  <span className="port-blocked" aria-hidden="true">
+                    ⊘
+                  </span>
+                ) : null}
+              </button>
+            )
+          })}
         </div>
         <div className="node-port-column node-outputs">
-          {definition.outputs.map((port) => (
-            <button
-              key={port.id}
-              type="button"
-              className={`port port-output${pendingPortId === `out:${port.id}` ? ' pending' : ''}`}
-              aria-label={`${node.id} output ${port.id}`}
-              onClick={(event) => {
-                event.stopPropagation()
-                onPortClick(port.id, 'output')
-              }}
-            >
-              <span className="port-label">{port.label}</span>
-              <span className={`port-dot kind-${port.kind}`} aria-hidden="true" />
-            </button>
-          ))}
+          {definition.outputs.map((port) => {
+            const state = portState(port.id, 'output')
+            return (
+              <button
+                key={port.id}
+                type="button"
+                className={state.className}
+                aria-label={`${node.id} output ${port.id}`}
+                data-port-node-id={node.id}
+                data-port-id={port.id}
+                data-port-direction="output"
+                data-drop-state={state.dropState}
+                onMouseDown={(event) => {
+                  if (event.button !== 0) return
+                  event.stopPropagation()
+                  event.preventDefault()
+                  onPortMouseDown?.(port.id, 'output', event)
+                }}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onPortClick(port.id, 'output')
+                }}
+              >
+                {state.isForbidden ? (
+                  <span className="port-blocked" aria-hidden="true">
+                    ⊘
+                  </span>
+                ) : null}
+                <span className="port-label">{port.label}</span>
+                <span className={`port-dot kind-${port.kind}`} aria-hidden="true" />
+              </button>
+            )
+          })}
         </div>
       </div>
 
