@@ -9,6 +9,7 @@ import type {
   ShellErrorPayload,
 } from '@exo/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseProjectText, serializeProject } from '../graph/project'
 import type { MaterialProject } from '../graph/types'
@@ -207,10 +208,10 @@ describe('MaterialEditorApp graph editor', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
-  it('adds a node, edits a parameter, saves and updates dirty state', async () => {
+  it('adds a node from a category menu, edits a parameter, saves and updates dirty state', async () => {
     const { bridge, session } = await renderEditor('')
-    fireEvent.change(screen.getByLabelText('Node type to add'), { target: { value: 'noise' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add node' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Generator' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Noise' }))
 
     const card = await waitFor(() => {
       const element = document.querySelector('[data-node-id="node-2"]')
@@ -219,12 +220,16 @@ describe('MaterialEditorApp graph editor', () => {
     })
     expect(within(card).getByText('Noise')).toBeTruthy()
     expect(session.getState().dirty).toBe(true)
-    expect(projectFromSession(session).nodes[1]).toMatchObject({
+    const added = projectFromSession(session)
+    expect(added.schemaVersion).toBe(1)
+    expect(added.nodes[1]).toMatchObject({
       id: 'node-2',
       type: 'noise',
       x: 320,
       y: 60,
+      params: { scale: 8, octaves: 4, seed: 0 },
     })
+    expect(screen.queryByRole('group', { name: 'Generator' })).toBeNull()
 
     const scaleInput = within(card).getByLabelText('Scale')
     fireEvent.change(scaleInput, { target: { value: '16' } })
@@ -233,10 +238,196 @@ describe('MaterialEditorApp graph editor', () => {
     const saveContent = await bridge.emitSaveRequest()
     expect('text' in saveContent && saveContent.text).toContain('"scale": 16')
     expect('text' in saveContent && saveContent.text).toContain('"material-output"')
+    expect('text' in saveContent && JSON.parse(saveContent.text).schemaVersion).toBe(1)
     act(() => bridge.emitSaveResult({ ok: true, version: 'v2' }))
     await waitFor(() => expect(session.getState().dirty).toBe(false))
     expect(screen.queryByText('Saved')).toBeNull()
     expect(screen.queryByText('Unsaved changes')).toBeNull()
+  })
+
+  it('renders one category add menu button per category instead of the old add-node select', async () => {
+    await renderEditor(makeProject())
+    expect(screen.queryByLabelText('Node type to add')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add node' })).toBeNull()
+    for (const name of ['Generator', 'Input', 'Filter', 'Blend', 'Ramp', 'Math', 'Channel', 'Output']) {
+      const button = screen.getByRole('button', { name })
+      expect(button.getAttribute('aria-expanded')).toBe('false')
+      expect(button.getAttribute('aria-controls')).toBeTruthy()
+    }
+  })
+
+  it('opens the Input category menu with only its node labels', async () => {
+    await renderEditor(makeProject())
+    fireEvent.click(screen.getByRole('button', { name: 'Input' }))
+    const menu = screen.getByRole('group', { name: 'Input' })
+    expect(within(menu).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Image Input',
+      'Material Input',
+    ])
+    expect(screen.queryByRole('button', { name: 'Noise' })).toBeNull()
+  })
+
+  it('switches between category menus so only one is open at a time', async () => {
+    await renderEditor(makeProject())
+    fireEvent.click(screen.getByRole('button', { name: 'Generator' }))
+    expect(screen.getByRole('group', { name: 'Generator' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Noise' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Input' }))
+    expect(screen.queryByRole('group', { name: 'Generator' })).toBeNull()
+    expect(screen.getByRole('group', { name: 'Input' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Noise' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Generator' }).getAttribute('aria-expanded')).toBe(
+      'false',
+    )
+    expect(screen.getByRole('button', { name: 'Input' }).getAttribute('aria-expanded')).toBe('true')
+  })
+
+  it('toggles an open category closed without adding a node', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const trigger = screen.getByRole('button', { name: 'Generator' })
+    fireEvent.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('group', { name: 'Generator' })).toBeNull()
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('closes the category menu after selecting a node', async () => {
+    const { session } = await renderEditor(makeProject())
+    fireEvent.click(screen.getByRole('button', { name: 'Input' }))
+    expect(screen.getByRole('group', { name: 'Input' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Image Input' }))
+    expect(screen.queryByRole('group', { name: 'Input' })).toBeNull()
+    expect(projectFromSession(session).nodes.some((node) => node.type === 'image')).toBe(true)
+  })
+
+  it('closes the open menu on Escape and returns focus to its category button', async () => {
+    await renderEditor(makeProject())
+    const trigger = screen.getByRole('button', { name: 'Generator' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    expect(screen.getByRole('group', { name: 'Generator' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Noise' }).focus()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: 'Generator' })).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('closes the open menu when mousedown happens outside it', async () => {
+    await renderEditor(makeProject())
+    fireEvent.click(screen.getByRole('button', { name: 'Generator' }))
+    expect(screen.getByRole('group', { name: 'Generator' })).toBeTruthy()
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('group', { name: 'Generator' })).toBeNull()
+  })
+
+  it('keeps the menu open for mousedown inside it', async () => {
+    await renderEditor(makeProject())
+    fireEvent.click(screen.getByRole('button', { name: 'Generator' }))
+    const noise = screen.getByRole('button', { name: 'Noise' })
+    fireEvent.mouseDown(noise)
+    expect(screen.getByRole('group', { name: 'Generator' })).toBeTruthy()
+  })
+
+  it('removes document dismissal listeners when the menu closes or unmounts', async () => {
+    const { unmount } = await renderEditor(makeProject())
+    const addSpy = vi.spyOn(document, 'addEventListener')
+    const removeSpy = vi.spyOn(document, 'removeEventListener')
+    const trigger = screen.getByRole('button', { name: 'Generator' })
+
+    try {
+      fireEvent.click(trigger)
+      expect(addSpy.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(1)
+      expect(addSpy.mock.calls.filter(([type]) => type === 'mousedown')).toHaveLength(1)
+
+      fireEvent.click(trigger)
+      expect(removeSpy.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(1)
+      expect(removeSpy.mock.calls.filter(([type]) => type === 'mousedown')).toHaveLength(1)
+
+      fireEvent.click(trigger)
+      unmount()
+      expect(removeSpy.mock.calls.filter(([type]) => type === 'keydown')).toHaveLength(2)
+      expect(removeSpy.mock.calls.filter(([type]) => type === 'mousedown')).toHaveLength(2)
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+    }
+  })
+
+  it('operates a category menu and selects a node with Enter', async () => {
+    const user = userEvent.setup()
+    const { session } = await renderEditor(makeProject())
+    const generator = screen.getByRole('button', { name: 'Generator' })
+    generator.focus()
+    await user.keyboard('{Enter}')
+    expect(generator.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('group', { name: 'Generator' })).toBeTruthy()
+
+    await user.tab()
+    const noise = screen.getByRole('button', { name: 'Noise' })
+    expect(document.activeElement).toBe(noise)
+    await user.keyboard('{Enter}')
+
+    expect(screen.queryByRole('group', { name: 'Generator' })).toBeNull()
+    expect(projectFromSession(session).nodes.some((node) => node.type === 'noise')).toBe(true)
+  })
+
+  it('operates a category menu and selects a node with Space', async () => {
+    const user = userEvent.setup()
+    const { session } = await renderEditor(makeProject())
+    const input = screen.getByRole('button', { name: 'Input' })
+    input.focus()
+    await user.keyboard(' ')
+    expect(input.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByRole('group', { name: 'Input' })).toBeTruthy()
+
+    await user.tab()
+    await user.tab()
+    const material = screen.getByRole('button', { name: 'Material Input' })
+    expect(document.activeElement).toBe(material)
+    await user.keyboard(' ')
+
+    expect(screen.queryByRole('group', { name: 'Input' })).toBeNull()
+    expect(
+      projectFromSession(session).nodes.some((node) => node.type === 'material' && node.id !== 'mat'),
+    ).toBe(true)
+  })
+
+  it('exposes accessible names and expanded state for category menus', async () => {
+    await renderEditor(makeProject())
+    const input = screen.getByRole('button', { name: 'Input' })
+    expect(input.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('group', { name: 'Input' })).toBeNull()
+
+    fireEvent.click(input)
+    expect(input.getAttribute('aria-expanded')).toBe('true')
+    const group = screen.getByRole('group', { name: 'Input' })
+    expect(input.getAttribute('aria-controls')).toBe(group.id)
+    expect(within(group).getByRole('button', { name: 'Image Input' })).toBeTruthy()
+    expect(within(group).getByRole('button', { name: 'Material Input' })).toBeTruthy()
+  })
+
+  it('keeps the pending connection hint and cancel action alongside category buttons', async () => {
+    const project = makeProject()
+    project.connections = []
+    const { session } = await renderEditor(project)
+    const before = session.getState()
+
+    fireEvent.click(portButton('mat output diffuse'))
+    expect(screen.getByText(/Connecting from mat \(diffuse\)/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Cancel connection' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Generator' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Output' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel connection' }))
+    expect(screen.queryByText(/Connecting from/)).toBeNull()
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+    expect(projectFromSession(session).connections).toEqual([])
   })
 
   it('connects a valid output to a Material Output input through the graph editor', async () => {
@@ -649,19 +840,19 @@ function makeTwoConnectionProject(): MaterialProject {
     schemaVersion: 1,
     nodes: [
       { id: 'mat', type: 'material', x: 10, y: 20, params: { folder: '/rocks' } },
-      { id: 'out1', type: 'map-output', x: 300, y: 20, params: { map: 'baseColor' } },
-      { id: 'out2', type: 'map-output', x: 300, y: 220, params: { map: 'roughness' } },
+      { id: 'out1', type: 'material-output', x: 300, y: 20, params: {} },
+      { id: 'out2', type: 'material-output', x: 300, y: 220, params: {} },
     ],
     connections: [
       {
         id: 'connection-1',
         from: { nodeId: 'mat', portId: 'diffuse' },
-        to: { nodeId: 'out1', portId: 'in' },
+        to: { nodeId: 'out1', portId: 'baseColor' },
       },
       {
         id: 'connection-2',
         from: { nodeId: 'mat', portId: 'roughness' },
-        to: { nodeId: 'out2', portId: 'in' },
+        to: { nodeId: 'out2', portId: 'roughness' },
       },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
@@ -674,7 +865,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     project.connections = []
     const { session } = await renderEditor(project)
     const outPort = portButton('mat output diffuse')
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
 
     fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(inPort, { clientX: 300, clientY: 120 })
@@ -687,7 +878,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(projectFromSession(session).connections).toHaveLength(1)
     expect(projectFromSession(session).connections[0]).toMatchObject({
       from: { nodeId: 'mat', portId: 'diffuse' },
-      to: { nodeId: 'out', portId: 'in' },
+      to: { nodeId: 'out', portId: 'baseColor' },
     })
     expect(session.getState().dirty).toBe(true)
   })
@@ -696,7 +887,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     const project = makeProject()
     project.connections = []
     const { session } = await renderEditor(project)
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
     const outPort = portButton('mat output diffuse')
 
     fireEvent.mouseDown(inPort, { button: 0, clientX: 300, clientY: 120 })
@@ -707,7 +898,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(projectFromSession(session).connections).toHaveLength(1)
     expect(projectFromSession(session).connections[0]).toMatchObject({
       from: { nodeId: 'mat', portId: 'diffuse' },
-      to: { nodeId: 'out', portId: 'in' },
+      to: { nodeId: 'out', portId: 'baseColor' },
     })
     expect(session.getState().dirty).toBe(true)
   })
@@ -731,7 +922,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
       toJSON: () => ({}),
     })
     const outPort = portButton('mat output diffuse')
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
 
     fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(window, { clientX: 130, clientY: 90 })
@@ -820,20 +1011,20 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(pendingWire()).toBeNull()
   })
 
-  it('shows a forbidden state for Map Output map-kind mismatch', async () => {
+  it('shows a forbidden state for Material Output port-kind mismatch', async () => {
     const project = makeProject()
     project.connections = []
     const { session } = await renderEditor(project)
     const before = session.getState().content
     const source = portButton('mat output roughness')
-    const target = portButton('out input in')
+    const target = portButton('out input baseColor')
 
     fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
     expect(target.dataset.dropState).toBe('forbidden')
     fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
 
-    expect(screen.getByRole('alert').textContent).toMatch(/expects a color/)
+    expect(screen.getByRole('alert').textContent).toMatch(/Cannot connect gray output.*color input/)
     expect(session.getState().content).toBe(before)
   })
 
@@ -841,7 +1032,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     const { session } = await renderEditor(makeProject())
     const before = session.getState().content
     const source = portButton('mat output diffuse')
-    const target = portButton('out input in')
+    const target = portButton('out input baseColor')
 
     fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
@@ -899,7 +1090,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/two output ports/)
     expect(session.getState().content).toBe(before)
 
-    const inputSource = portButton('out input in')
+    const inputSource = portButton('out input baseColor')
     const inputTarget = portButton('blur input in')
     fireEvent.mouseDown(inputSource, { button: 0, clientX: 300, clientY: 120 })
     fireEvent.mouseMove(inputTarget, { clientX: 400, clientY: 300 })
@@ -914,7 +1105,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     project.connections = []
     const { session } = await renderEditor(project)
     const outPort = portButton('mat output diffuse')
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
 
     fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(window, { clientX: 102, clientY: 101 })
@@ -931,11 +1122,11 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     project.connections = []
     const { session } = await renderEditor(project)
     const outPort = portButton('mat output diffuse')
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
 
     fireEvent.click(portButton('mat output normal'))
     fireEvent.click(inPort)
-    expect(screen.getByRole('alert').textContent).toMatch(/expects a color/)
+    expect(screen.getByRole('alert').textContent).toMatch(/Cannot connect normal output.*color input/)
     fireEvent.click(outPort)
     expect(screen.getByText(/Connecting from mat \(diffuse\)/)).toBeTruthy()
 
@@ -988,12 +1179,12 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(document.querySelector('.wire.selected')).toBeNull()
   })
 
-  it('clears stale wire selection after sidebar removal', async () => {
+  it('clears stale wire selection after removing the selected connection', async () => {
     const { session } = await renderEditor(makeProject())
     fireEvent.click(hitFor('connection-1'))
     expect(screen.getByRole('button', { name: 'Remove selected connection' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove connection connection-1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove selected connection' }))
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Remove selected connection' })).toBeNull()
     })
@@ -1055,10 +1246,10 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(document.querySelector('.wire.selected')).toBeNull()
   })
 
-  it('removes the selected connection from the toolbar and keeps sidebar removal', async () => {
+  it('removes the selected connection from the toolbar', async () => {
     const { session } = await renderEditor(makeProject())
     fireEvent.click(hitFor('connection-1'))
-    expect(screen.getByRole('button', { name: 'Remove connection connection-1' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Remove connection/ })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove selected connection' }))
     expect(projectFromSession(session).connections).toEqual([])
@@ -1067,16 +1258,18 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
   })
 
   it('ignores Delete and Backspace while editing node parameters', async () => {
-    const { session } = await renderEditor(makeProject())
+    const project = makeProject()
+    project.nodes.push({ id: 'math', type: 'math', x: 300, y: 250, params: { operation: 'multiply' } })
+    const { session } = await renderEditor(project)
     fireEvent.click(hitFor('connection-1'))
     const before = session.getState().content
 
     const folderInput = screen.getByLabelText('Material folder')
     fireEvent.keyDown(folderInput, { key: 'Backspace' })
     fireEvent.keyDown(folderInput, { key: 'Delete' })
-    const outCard = document.querySelector('[data-node-id="out"]') as HTMLElement
-    const mapSelect = within(outCard).getByLabelText('Map')
-    fireEvent.keyDown(mapSelect, { key: 'Delete' })
+    const mathCard = document.querySelector('[data-node-id="math"]') as HTMLElement
+    const operationSelect = within(mathCard).getByLabelText('Operation')
+    fireEvent.keyDown(operationSelect, { key: 'Delete' })
 
     const editable = document.createElement('div')
     editable.setAttribute('contenteditable', 'true')

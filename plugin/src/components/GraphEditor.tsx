@@ -9,7 +9,7 @@ import {
   removeNode,
   updateNodeParams,
 } from '../graph/project'
-import type { MaterialProject, ParamValue, PortRef } from '../graph/types'
+import type { MaterialProject, NodeCategory, ParamValue, PortRef } from '../graph/types'
 import { checkNewConnection } from '../graph/validate'
 import type { PickMaterialFolderResult } from '../materialPicker'
 import { NODE_WIDTH, portCenterY } from './graphLayout'
@@ -62,6 +62,17 @@ interface ActivePortDrag {
 }
 
 const PORT_DRAG_THRESHOLD = 4
+
+const ADD_NODE_CATEGORIES: ReadonlyArray<{ category: NodeCategory; label: string }> = [
+  { category: 'generator', label: 'Generator' },
+  { category: 'input', label: 'Input' },
+  { category: 'filter', label: 'Filter' },
+  { category: 'blend', label: 'Blend' },
+  { category: 'ramp', label: 'Ramp' },
+  { category: 'math', label: 'Math' },
+  { category: 'channel', label: 'Channel' },
+  { category: 'output', label: 'Output' },
+]
 
 function wirePath(fromX: number, fromY: number, toX: number, toY: number): string {
   const curve = Math.max(40, Math.abs(toX - fromX) / 2)
@@ -150,7 +161,9 @@ export function GraphEditor({
   onSelectNode,
   pickMaterialFolder,
 }: GraphEditorProps) {
-  const [nodeType, setNodeType] = useState('noise')
+  const [openCategory, setOpenCategory] = useState<NodeCategory | null>(null)
+  const addMenuRef = useRef<HTMLDivElement | null>(null)
+  const addTriggerRefs = useRef<Partial<Record<NodeCategory, HTMLButtonElement | null>>>({})
   const [pending, setPending] = useState<PortRef | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [pickingNodeId, setPickingNodeId] = useState<string | null>(null)
@@ -216,6 +229,27 @@ export function GraphEditor({
   }, [])
 
   useEffect(() => {
+    if (openCategory === null) return
+    const handleDismissKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      const trigger = addTriggerRefs.current[openCategory]
+      setOpenCategory(null)
+      trigger?.focus()
+    }
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      if (event.target instanceof Node && addMenuRef.current?.contains(event.target)) return
+      setOpenCategory(null)
+    }
+    document.addEventListener('keydown', handleDismissKeyDown)
+    document.addEventListener('mousedown', handleOutsideMouseDown)
+    return () => {
+      document.removeEventListener('keydown', handleDismissKeyDown)
+      document.removeEventListener('mousedown', handleOutsideMouseDown)
+    }
+  }, [openCategory])
+
+  useEffect(() => {
     if (
       selectedConnectionId &&
       !project.connections.some((connection) => connection.id === selectedConnectionId)
@@ -277,9 +311,10 @@ export function GraphEditor({
     }
   }
 
-  const handleAddNode = () => {
+  const handleAddNode = (type: string) => {
     setMessage(null)
-    onChange(addNode(project, nodeType))
+    onChange(addNode(project, type))
+    setOpenCategory(null)
   }
 
   const handlePortClick = (nodeId: string, portId: string, direction: PortDirection) => {
@@ -536,23 +571,53 @@ export function GraphEditor({
   return (
     <div className="graph-editor">
       <div className="graph-toolbar">
-        <label className="toolbar-field">
-          <span>Add node</span>
-          <select
-            aria-label="Node type to add"
-            value={nodeType}
-            onChange={(event) => setNodeType(event.target.value)}
-          >
-            {NODE_DEFINITIONS.map((definition) => (
-              <option key={definition.type} value={definition.type}>
-                {definition.label} ({definition.category})
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" className="button-primary" onClick={handleAddNode}>
-          Add node
-        </button>
+        <div ref={addMenuRef} className="node-add-menus">
+          {ADD_NODE_CATEGORIES.map(({ category, label }) => {
+            const open = openCategory === category
+            const menuId = `node-add-menu-${category}`
+            const triggerId = `${menuId}-trigger`
+            const items = NODE_DEFINITIONS.filter(
+              (definition) => definition.category === category,
+            )
+            return (
+              <div className="node-add-menu" key={category}>
+                <button
+                  type="button"
+                  id={triggerId}
+                  ref={(element) => {
+                    addTriggerRefs.current[category] = element
+                  }}
+                  aria-expanded={open}
+                  aria-controls={menuId}
+                  onClick={() =>
+                    setOpenCategory((current) => (current === category ? null : category))
+                  }
+                >
+                  {label}
+                </button>
+                {open ? (
+                  <div
+                    id={menuId}
+                    className="node-add-menu-popover"
+                    role="group"
+                    aria-labelledby={triggerId}
+                  >
+                    {items.map((definition) => (
+                      <button
+                        key={definition.type}
+                        type="button"
+                        className="node-add-menu-item"
+                        onClick={() => handleAddNode(definition.type)}
+                      >
+                        {definition.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })}
+        </div>
         {pending ? (
           <>
             <span role="status" className="connection-hint">
