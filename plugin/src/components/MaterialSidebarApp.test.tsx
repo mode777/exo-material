@@ -39,13 +39,13 @@ function makeProject(): MaterialProject {
     schemaVersion: 1,
     nodes: [
       { id: 'mat', type: 'material', x: 10, y: 20, params: { folder: '/rocks' } },
-      { id: 'out', type: 'map-output', x: 300, y: 20, params: { map: 'baseColor' } },
+      { id: 'out', type: 'material-output', x: 300, y: 20, params: {} },
     ],
     connections: [
       {
         id: 'connection-1',
         from: { nodeId: 'mat', portId: 'diffuse' },
-        to: { nodeId: 'out', portId: 'in' },
+        to: { nodeId: 'out', portId: 'baseColor' },
       },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
@@ -152,6 +152,51 @@ beforeEach(() => {
         format: 'jpg',
         bytes: 10,
       },
+      {
+        map: 'normal',
+        mapLabel: 'Normal (OpenGL)',
+        path: '/materials/rock/rock_nor_gl_2k.jpg',
+        width: 2048,
+        height: 2048,
+        format: 'jpg',
+        bytes: 11,
+      },
+      {
+        map: 'roughness',
+        mapLabel: 'Roughness',
+        path: '/materials/rock/rock_rough_2k.jpg',
+        width: 2048,
+        height: 2048,
+        format: 'jpg',
+        bytes: 11,
+      },
+      {
+        map: 'metalness',
+        mapLabel: 'Metalness',
+        path: '/materials/rock/rock_metal_2k.jpg',
+        width: 2048,
+        height: 2048,
+        format: 'jpg',
+        bytes: 11,
+      },
+      {
+        map: 'ao',
+        mapLabel: 'AO',
+        path: '/materials/rock/rock_ao_2k.jpg',
+        width: 2048,
+        height: 2048,
+        format: 'jpg',
+        bytes: 11,
+      },
+      {
+        map: 'height',
+        mapLabel: 'Height / Displacement',
+        path: '/materials/rock/rock_disp_2k.jpg',
+        width: 2048,
+        height: 2048,
+        format: 'jpg',
+        bytes: 11,
+      },
     ],
   })
 })
@@ -204,7 +249,7 @@ describe('MaterialSidebarApp', () => {
         snapshot(unsaved, { content: serializeProject(unsaved), revision: 1 }),
       ),
     )
-    expect(await screen.findByText(/Required input|Graph has no Map Output|missing/i)).toBeTruthy()
+    expect(await screen.findByText(/Required input|Graph has no Material Output|missing/i)).toBeTruthy()
 
     const valid = makeProject()
     act(() =>
@@ -280,7 +325,7 @@ describe('MaterialSidebarApp', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Export maps' }))
     expect(
-      await screen.findByText('Exported 1 map and metadata.json to /materials/rock.'),
+      await screen.findByText('Exported 6 maps and metadata.json to /materials/rock.'),
     ).toBeTruthy()
     expect(exportMocks.exportMaterialProject).toHaveBeenCalledWith(
       expect.objectContaining({

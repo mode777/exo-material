@@ -12,6 +12,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseProjectText, serializeProject } from '../graph/project'
 import type { MaterialProject } from '../graph/types'
+import { validateProject } from '../graph/validate'
 import {
   MATERIAL_COMMAND_TOPIC,
   MATERIAL_STATE_REQUEST_TOPIC,
@@ -125,17 +126,17 @@ function makeProject(): MaterialProject {
       },
       {
         id: 'out',
-        type: 'map-output',
+        type: 'material-output',
         x: 300,
         y: 20,
-        params: { map: 'baseColor' },
+        params: {},
       },
     ],
     connections: [
       {
         id: 'connection-1',
         from: { nodeId: 'mat', portId: 'diffuse' },
-        to: { nodeId: 'out', portId: 'in' },
+        to: { nodeId: 'out', portId: 'baseColor' },
       },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
@@ -185,13 +186,13 @@ describe('MaterialEditorApp graph editor', () => {
   it('renders a saved graph in the editor frame without an inline sidebar', async () => {
     await renderEditor(makeProject())
     expect(screen.getByText('Material Input')).toBeTruthy()
-    expect(screen.getByText('Map Output')).toBeTruthy()
+    expect(screen.getByText('Material Output')).toBeTruthy()
     expect(document.querySelector('.editor-frame')).toBeTruthy()
     expect(document.querySelector('.editor-sidebar')).toBeNull()
     expect(screen.queryByLabelText('Export resolution')).toBeNull()
     expect(screen.queryByLabelText('Export format')).toBeNull()
     expect(screen.queryByText('No graph issues.')).toBeNull()
-    expect(screen.queryByText(/mat\.diffuse → out\.in/)).toBeNull()
+    expect(screen.queryByText(/mat\.diffuse → out\.baseColor/)).toBeNull()
     expect(screen.queryByRole('button', { name: /Remove connection/ })).toBeNull()
     expect(document.querySelector('textarea')).toBeNull()
   })
@@ -206,44 +207,89 @@ describe('MaterialEditorApp graph editor', () => {
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
-
   it('adds a node, edits a parameter, saves and updates dirty state', async () => {
     const { bridge, session } = await renderEditor('')
     fireEvent.change(screen.getByLabelText('Node type to add'), { target: { value: 'noise' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add node' }))
 
     const card = await waitFor(() => {
-      const element = document.querySelector('[data-node-id="node-1"]')
+      const element = document.querySelector('[data-node-id="node-2"]')
       if (!element) throw new Error('Node card not rendered')
       return element as HTMLElement
     })
     expect(within(card).getByText('Noise')).toBeTruthy()
     expect(session.getState().dirty).toBe(true)
-    expect(projectFromSession(session).nodes[0]).toMatchObject({ type: 'noise', x: 60, y: 60 })
+    expect(projectFromSession(session).nodes[1]).toMatchObject({
+      id: 'node-2',
+      type: 'noise',
+      x: 320,
+      y: 60,
+    })
 
     const scaleInput = within(card).getByLabelText('Scale')
     fireEvent.change(scaleInput, { target: { value: '16' } })
-    expect(projectFromSession(session).nodes[0].params.scale).toBe(16)
+    expect(projectFromSession(session).nodes[1].params.scale).toBe(16)
 
     const saveContent = await bridge.emitSaveRequest()
     expect('text' in saveContent && saveContent.text).toContain('"scale": 16')
+    expect('text' in saveContent && saveContent.text).toContain('"material-output"')
     act(() => bridge.emitSaveResult({ ok: true, version: 'v2' }))
     await waitFor(() => expect(session.getState().dirty).toBe(false))
     expect(screen.queryByText('Saved')).toBeNull()
     expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
-  it('connects a valid output to an input through the graph editor', async () => {
+  it('connects a valid output to a Material Output input through the graph editor', async () => {
     const project = makeProject()
     project.connections = []
     const { session } = await renderEditor(project)
 
     fireEvent.click(screen.getByRole('button', { name: 'mat output diffuse' }))
     expect(screen.getByText(/Connecting from mat \(diffuse\)/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'out input in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'out input baseColor' }))
 
     expect(projectFromSession(session).connections).toHaveLength(1)
     expect(session.getState().dirty).toBe(true)
+  })
+
+  it('shows a default Material Output node for a blank project', async () => {
+    const { session } = await renderEditor('')
+    expect(screen.getByText('Material Output')).toBeTruthy()
+    const project = projectFromSession(session)
+    expect(project.nodes).toHaveLength(1)
+    expect(project.nodes[0].type).toBe('material-output')
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('leaves a legacy saved project unchanged with an unsupported node error', async () => {
+    const legacy: MaterialProject = {
+      schemaVersion: 1,
+      nodes: [
+        { id: 'mat', type: 'material', x: 10, y: 20, params: { folder: '/rocks' } },
+        { id: 'legacy', type: 'map-output', x: 300, y: 20, params: { map: 'baseColor' } },
+      ],
+      connections: [
+        {
+          id: 'connection-1',
+          from: { nodeId: 'mat', portId: 'diffuse' },
+          to: { nodeId: 'legacy', portId: 'in' },
+        },
+      ],
+      exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+    }
+    const { session } = await renderEditor(legacy)
+    const loaded = projectFromSession(session)
+    expect(loaded).toEqual(legacy)
+    expect(session.getState().dirty).toBe(false)
+    expect(screen.getByText('Unknown: map-output')).toBeTruthy()
+    const issues = validateProject(loaded)
+    expect(
+      issues.some(
+        (issue) =>
+          issue.severity === 'error' &&
+          issue.message.includes('has unknown type "map-output"'),
+      ),
+    ).toBe(true)
   })
 
   it('rejects an incompatible connection with a visible message', async () => {
@@ -421,6 +467,7 @@ describe('MaterialEditorApp graph editor', () => {
     expect(projectFromSession(session).nodes[0].params.folder).toBe('/rocks')
 
     const input = screen.getByLabelText('Material folder')
+    expect(input).toHaveProperty('disabled', false)
     fireEvent.change(input, { target: { value: '/manual/rocks' } })
     expect(projectFromSession(session).nodes[0].params.folder).toBe('/manual/rocks')
   })
@@ -535,9 +582,7 @@ describe('MaterialEditorApp graph editor', () => {
     )
     const initialContent = session.getState().content
 
-    act(() =>
-      emit(MATERIAL_STATE_REQUEST_TOPIC, { instanceId: 'editor-other' }),
-    )
+    act(() => emit(MATERIAL_STATE_REQUEST_TOPIC, { instanceId: 'editor-other' }))
     const afterMismatch = published.length
     expect(afterMismatch).toBeGreaterThan(0)
 

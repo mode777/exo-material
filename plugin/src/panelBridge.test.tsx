@@ -19,10 +19,10 @@ function makeProject(): MaterialProject {
     schemaVersion: 1,
     nodes: [
       { id: 'grad', type: 'gradient', x: 0, y: 0, params: { angle: 0, scale: 1 } },
-      { id: 'out', type: 'map-output', x: 300, y: 0, params: { map: 'baseColor' } },
+      { id: 'out', type: 'material-output', x: 300, y: 0, params: {} },
     ],
     connections: [
-      { id: 'c1', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'out', portId: 'in' } },
+      { id: 'c1', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'out', portId: 'baseColor' } },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
   }

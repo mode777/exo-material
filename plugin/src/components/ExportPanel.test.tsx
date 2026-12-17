@@ -33,11 +33,11 @@ const writer = {
 const project: MaterialProject = {
   schemaVersion: 1,
   nodes: [
-    { id: 'grad', type: 'gradient', x: 0, y: 0, params: { angle: 0, scale: 1 } },
-    { id: 'out', type: 'map-output', x: 300, y: 0, params: { map: 'roughness' } },
+    { id: 'mat', type: 'material', x: 0, y: 0, params: { folder: '/rocks' } },
+    { id: 'out', type: 'material-output', x: 300, y: 0, params: {} },
   ],
   connections: [
-    { id: 'c1', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'out', portId: 'in' } },
+    { id: 'c1', from: { nodeId: 'mat', portId: 'diffuse' }, to: { nodeId: 'out', portId: 'baseColor' } },
   ],
   exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
 }
@@ -46,7 +46,10 @@ beforeEach(() => {
   mocks.create.mockReset()
   mocks.dispose.mockReset()
   mocks.exportMaterialProject.mockReset()
-  mocks.create.mockResolvedValue({ dispose: mocks.dispose })
+  mocks.create.mockResolvedValue({
+    renderMapPixels: vi.fn(),
+    dispose: mocks.dispose,
+  })
   mocks.exportMaterialProject.mockResolvedValue({
     ok: true,
     folder: '/materials/rock',
@@ -62,9 +65,45 @@ beforeEach(() => {
         bytes: 123,
       },
       {
+        map: 'normal',
+        mapLabel: 'Normal (OpenGL)',
+        path: '/materials/rock/rock_nor_gl_2k.jpg',
+        width: 2048,
+        height: 2048,
+        format: 'jpg',
+        bytes: 456,
+      },
+      {
         map: 'roughness',
         mapLabel: 'Roughness',
         path: '/materials/rock/rock_rough_2k.jpg',
+        width: 2048,
+        height: 2048,
+        format: 'jpg',
+        bytes: 456,
+      },
+      {
+        map: 'metalness',
+        mapLabel: 'Metalness',
+        path: '/materials/rock/rock_metal_2k.jpg',
+        width: 2048,
+        height: 2048,
+        format: 'jpg',
+        bytes: 456,
+      },
+      {
+        map: 'ao',
+        mapLabel: 'AO',
+        path: '/materials/rock/rock_ao_2k.jpg',
+        width: 2048,
+        height: 2048,
+        format: 'jpg',
+        bytes: 456,
+      },
+      {
+        map: 'height',
+        mapLabel: 'Height / Displacement',
+        path: '/materials/rock/rock_disp_2k.jpg',
         width: 2048,
         height: 2048,
         format: 'jpg',
@@ -77,7 +116,7 @@ beforeEach(() => {
 afterEach(() => cleanup())
 
 describe('ExportPanel', () => {
-  it('renders target folder and runs export, showing success and disposing renderer', async () => {
+  it('exports a Material Output project with defaulted slots and disposes the renderer', async () => {
     render(
       <ExportPanel
         project={project}
@@ -90,7 +129,7 @@ describe('ExportPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Export maps' }))
 
     expect(
-      await screen.findByText('Exported 2 maps and metadata.json to /materials/rock.'),
+      await screen.findByText('Exported 6 maps and metadata.json to /materials/rock.'),
     ).toBeTruthy()
     expect(mocks.create).toHaveBeenCalledTimes(1)
     expect(mocks.exportMaterialProject).toHaveBeenCalledWith(
@@ -99,6 +138,7 @@ describe('ExportPanel', () => {
         projectPath: '/materials/rock.material.json',
         workspace,
         writer,
+        renderer: expect.objectContaining({ renderMapPixels: expect.any(Function) }),
         encodeImage: expect.any(Function),
       }),
     )

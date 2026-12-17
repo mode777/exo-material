@@ -1,6 +1,12 @@
-import { PBR_MAP_LABELS, getNodeDefinition, isPbrMap, type PbrMap } from '../graph/catalog'
+import {
+  PBR_MAPS,
+  PBR_MAP_LABELS,
+  getNodeDefinition,
+  isPbrMap,
+  type PbrMap,
+} from '../graph/catalog'
 import { validateProject } from '../graph/validate'
-import type { MaterialProject, GraphNode, ParamValues } from '../graph/types'
+import type { MaterialProject, GraphConnection, GraphNode, ParamValues } from '../graph/types'
 import { PREVIEW_NODE_TYPES } from './shaderGen'
 
 export const PREVIEW_SIZE = 256
@@ -16,9 +22,8 @@ export interface PreviewStep {
 }
 
 export interface PreviewPlan {
-  outputNodeId: string
   map: PbrMap
-  outputTextureKey: string
+  outputTextureKey: string | null
   resolution: number
   steps: PreviewStep[]
 }
@@ -26,7 +31,6 @@ export interface PreviewPlan {
 export type PreviewPlanResult = { ok: true; plan: PreviewPlan } | { ok: false; error: string }
 
 export interface PreviewMapOption {
-  nodeId: string
   map: PbrMap
   label: string
 }
@@ -35,19 +39,34 @@ export function textureKey(nodeId: string, portId: string): string {
   return `${nodeId}:${portId}`
 }
 
+export function findMaterialOutput(project: MaterialProject): GraphNode | undefined {
+  return project.nodes.find((node) => node.type === 'material-output')
+}
+
+export function getMaterialOutputConnection(
+  project: MaterialProject,
+  map: PbrMap,
+  outputNode: GraphNode | undefined = findMaterialOutput(project),
+): GraphConnection | undefined {
+  if (!outputNode) return undefined
+  return project.connections.find(
+    (connection) => connection.to.nodeId === outputNode.id && connection.to.portId === map,
+  )
+}
+
 export function getPreviewMapOutputs(project: MaterialProject): PreviewMapOption[] {
-  return project.nodes.flatMap((node) => {
-    if (node.type !== 'map-output') return []
-    const mapValue = node.params.map
-    if (typeof mapValue !== 'string' || !isPbrMap(mapValue)) return []
-    return [
-      {
-        nodeId: node.id,
-        map: mapValue,
-        label: `${PBR_MAP_LABELS[mapValue]} (${node.id})`,
-      },
-    ]
-  })
+  const outputNodes = project.nodes.filter((node) => node.type === 'material-output')
+  if (outputNodes.length === 0) return []
+  const outputIds = new Set(outputNodes.map((node) => node.id))
+  const connectedPorts = new Set(
+    project.connections
+      .filter((connection) => outputIds.has(connection.to.nodeId))
+      .map((connection) => connection.to.portId),
+  )
+  return PBR_MAPS.filter((map) => connectedPorts.has(map)).map((map) => ({
+    map,
+    label: PBR_MAP_LABELS[map],
+  }))
 }
 
 function findNode(project: MaterialProject, nodeId: string): GraphNode | undefined {
@@ -56,9 +75,13 @@ function findNode(project: MaterialProject, nodeId: string): GraphNode | undefin
 
 export function buildPreviewPlan(
   project: MaterialProject,
-  outputNodeId: string,
+  map: PbrMap,
   resolution = PREVIEW_SIZE,
 ): PreviewPlanResult {
+  if (!isPbrMap(map)) {
+    return { ok: false, error: `Unknown PBR map "${String(map)}".` }
+  }
+
   const validationErrors = validateProject(project).filter((issue) => issue.severity === 'error')
   if (validationErrors.length > 0) {
     return {
@@ -67,25 +90,26 @@ export function buildPreviewPlan(
     }
   }
 
-  const outputNode = findNode(project, outputNodeId)
+  const outputNode = findMaterialOutput(project)
   if (!outputNode) {
-    return { ok: false, error: `Map Output node "${outputNodeId}" was not found.` }
+    return { ok: false, error: 'Graph has no Material Output node.' }
   }
-  if (outputNode.type !== 'map-output') {
-    return { ok: false, error: `Node "${outputNodeId}" is not a Map Output node.` }
-  }
-  const mapValue = outputNode.params.map
-  if (typeof mapValue !== 'string' || !isPbrMap(mapValue)) {
-    return { ok: false, error: `Map Output node "${outputNodeId}" has an invalid map setting.` }
-  }
-  const incoming = project.connections.find(
-    (connection) =>
-      connection.to.nodeId === outputNodeId && connection.to.portId === 'in',
-  )
+  const incoming = getMaterialOutputConnection(project, map, outputNode)
   if (!incoming) {
+    if (map === 'baseColor') {
+      return {
+        ok: false,
+        error: `Material Output node "${outputNode.id}" has no connected Base Color / Diffuse input.`,
+      }
+    }
     return {
-      ok: false,
-      error: `Map Output node "${outputNodeId}" has no connected input.`,
+      ok: true,
+      plan: {
+        map,
+        outputTextureKey: null,
+        resolution,
+        steps: [],
+      },
     }
   }
 
@@ -149,8 +173,7 @@ export function buildPreviewPlan(
   return {
     ok: true,
     plan: {
-      outputNodeId,
-      map: mapValue,
+      map,
       outputTextureKey: result,
       resolution,
       steps,

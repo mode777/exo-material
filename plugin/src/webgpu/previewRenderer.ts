@@ -1,3 +1,4 @@
+import { DEFAULT_MAP_RGBA, type PbrMap } from '../graph/catalog'
 import type { MaterialProject } from '../graph/types'
 import { buildPreviewPlan, PREVIEW_SIZE, type PreviewPlan, type PreviewStep } from './graphPlan'
 import { loadBundledHdri, uploadRadianceHdr } from './hdri'
@@ -77,6 +78,7 @@ export class WebGpuPreviewRenderer {
   private readonly blackView: GPUTextureView
   private readonly grayView: GPUTextureView
   private readonly flatNormalView: GPUTextureView
+  private readonly defaultMapViews: Record<PbrMap, GPUTextureView>
   private readonly solidTextures: GPUTexture[] = []
   private readonly pipelines = new Map<string, Promise<GPURenderPipeline>>()
   private readonly sourcePipelines = new Map<string, Promise<GPURenderPipeline>>()
@@ -119,14 +121,22 @@ export class WebGpuPreviewRenderer {
     })
     device.queue.writeTexture(
       { texture: this.fallbackTexture },
-      new Uint8Array([255, 255, 255, 255]),
+      new Uint8Array([...DEFAULT_MAP_RGBA.baseColor]),
       { bytesPerRow: 4, rowsPerImage: 1 },
       { width: 1, height: 1, depthOrArrayLayers: 1 },
     )
     this.fallbackView = this.fallbackTexture.createView()
-    this.blackView = this.createSolidTexture([0, 0, 0, 255]).createView()
-    this.grayView = this.createSolidTexture([128, 128, 128, 255]).createView()
-    this.flatNormalView = this.createSolidTexture([128, 128, 255, 255]).createView()
+    this.blackView = this.createSolidTexture(DEFAULT_MAP_RGBA.metalness).createView()
+    this.grayView = this.createSolidTexture(DEFAULT_MAP_RGBA.roughness).createView()
+    this.flatNormalView = this.createSolidTexture(DEFAULT_MAP_RGBA.normal).createView()
+    this.defaultMapViews = {
+      baseColor: this.fallbackView,
+      normal: this.flatNormalView,
+      roughness: this.grayView,
+      metalness: this.blackView,
+      ao: this.createSolidTexture(DEFAULT_MAP_RGBA.ao).createView(),
+      height: this.grayView,
+    }
   }
 
   static async create(
@@ -231,10 +241,10 @@ export class WebGpuPreviewRenderer {
 
   renderProject(
     project: MaterialProject,
-    outputNodeId: string,
+    map: PbrMap,
     workspace: PreviewWorkspaceReader | null = null,
   ): Promise<PreviewRenderResult> {
-    const run = this.queue.then(() => this.doRender(project, outputNodeId, workspace))
+    const run = this.queue.then(() => this.doRender(project, map, workspace))
     this.queue = run.catch(() => undefined)
     return run
   }
@@ -294,11 +304,11 @@ export class WebGpuPreviewRenderer {
 
   private async doRender(
     project: MaterialProject,
-    outputNodeId: string,
+    map: PbrMap,
     workspace: PreviewWorkspaceReader | null,
   ): Promise<PreviewRenderResult> {
     if (this.disposed) return { ok: false, error: 'Preview renderer was disposed.' }
-    const planResult = buildPreviewPlan(project, outputNodeId, PREVIEW_SIZE)
+    const planResult = buildPreviewPlan(project, map, PREVIEW_SIZE)
     if (!planResult.ok) return { ok: false, error: planResult.error }
     try {
       await this.renderPlan(planResult.plan, workspace)
@@ -432,13 +442,18 @@ export class WebGpuPreviewRenderer {
       await this.renderStep(encoder, step, workspace)
     }
 
-    const output = this.textures.get(plan.outputTextureKey)
-    if (!output) throw new Error('Preview output texture was not produced.')
+    const output = plan.outputTextureKey
+      ? this.textures.get(plan.outputTextureKey)
+      : undefined
+    if (plan.outputTextureKey && !output) {
+      throw new Error('Preview output texture was not produced.')
+    }
+    const outputView = output?.view ?? this.defaultMapViews[plan.map]
     const blitBindGroup = this.device.createBindGroup({
       layout: this.blitPipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: this.sampler },
-        { binding: 1, resource: output.view },
+        { binding: 1, resource: outputView },
       ],
     })
     this.encodeFullscreenPass(
@@ -682,7 +697,7 @@ export class WebGpuPreviewRenderer {
     return created
   }
 
-  private createSolidTexture(pixels: [number, number, number, number]): GPUTexture {
+  private createSolidTexture(pixels: readonly number[]): GPUTexture {
     const texture = this.device.createTexture({
       size: [1, 1, 1],
       format: 'rgba8unorm',

@@ -5,7 +5,6 @@ import {
 } from '../graph/catalog'
 import type { MaterialProject, ExportFormat } from '../graph/types'
 import { validateProject } from '../graph/validate'
-import { getPreviewMapOutputs } from '../webgpu/graphPlan'
 import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
 import {
   EXPORT_RESOLUTION_PIXELS,
@@ -26,7 +25,7 @@ export type MapPixelRenderResult =
 export interface MapPixelRenderer {
   renderMapPixels(
     project: MaterialProject,
-    outputNodeId: string,
+    map: PbrMap,
     resolution: number,
     workspace: PreviewWorkspaceReader | null,
   ): Promise<MapPixelRenderResult>
@@ -77,16 +76,6 @@ export async function exportMaterialProject(
     }
   }
 
-  const mapOutputs = getPreviewMapOutputs(project)
-  const byMap = new Map(mapOutputs.map((option) => [option.map, option]))
-  const selectedMaps = PBR_MAPS.flatMap((map) => {
-    const option = byMap.get(map)
-    return option ? [option] : []
-  })
-  if (selectedMaps.length === 0) {
-    return { ok: false, error: 'Export blocked: Graph has no Map Output node.' }
-  }
-
   const { resolution, format, jpgQuality } = project.exportSettings
   const size = EXPORT_RESOLUTION_PIXELS[resolution]
   const folder = getExportFolderPath(projectPath)
@@ -99,20 +88,20 @@ export async function exportMaterialProject(
 
   const files: ExportFileResult[] = []
   const metadataMaps: MetadataMapInput[] = []
-  for (const option of selectedMaps) {
+  for (const map of PBR_MAPS) {
     let rendered: MapPixelRenderResult
     try {
-      rendered = await renderer.renderMapPixels(project, option.nodeId, size, workspace)
+      rendered = await renderer.renderMapPixels(project, map, size, workspace)
     } catch (error) {
       return {
         ok: false,
-        error: `Could not render ${PBR_MAP_LABELS[option.map]}: ${errorMessage(error)}`,
+        error: `Could not render ${PBR_MAP_LABELS[map]}: ${errorMessage(error)}`,
       }
     }
     if (!rendered.ok) {
       return {
         ok: false,
-        error: `Could not render ${PBR_MAP_LABELS[option.map]}: ${rendered.error}`,
+        error: `Could not render ${PBR_MAP_LABELS[map]}: ${rendered.error}`,
       }
     }
 
@@ -128,26 +117,26 @@ export async function exportMaterialProject(
     } catch (error) {
       return {
         ok: false,
-        error: `Could not encode ${PBR_MAP_LABELS[option.map]} as ${format.toUpperCase()}: ${errorMessage(error)}`,
+        error: `Could not encode ${PBR_MAP_LABELS[map]} as ${format.toUpperCase()}: ${errorMessage(error)}`,
       }
     }
 
-    const path = getMapExportPath(projectPath, option.map, resolution, format)
+    const path = getMapExportPath(projectPath, map, resolution, format)
     try {
       await writer.writeFile(path, new Uint8Array(encoded))
     } catch (error) {
       return { ok: false, error: `Could not write "${path}": ${errorMessage(error)}` }
     }
     files.push({
-      map: option.map,
-      mapLabel: PBR_MAP_LABELS[option.map],
+      map,
+      mapLabel: PBR_MAP_LABELS[map],
       path,
       width: rendered.width,
       height: rendered.height,
       format,
       bytes: encoded.byteLength,
     })
-    metadataMaps.push({ map: option.map, path, bytes: new Uint8Array(encoded) })
+    metadataMaps.push({ map, path, bytes: new Uint8Array(encoded) })
   }
 
   const metadata = buildMaterialMetadata({

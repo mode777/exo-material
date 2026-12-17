@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { defaultParams, getNodeDefinition } from '../graph/catalog'
+import { PBR_MAPS, defaultParams, getNodeDefinition } from '../graph/catalog'
 import type { GraphConnection, GraphNode, MaterialProject, ParamValues } from '../graph/types'
 import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
 import {
@@ -35,15 +35,14 @@ function project(
   return {
     schemaVersion: 1,
     nodes: [
-      node('outRough', 'map-output', { map: 'roughness' }),
-      node('outBase', 'map-output', { map: 'baseColor' }),
+      node('out', 'material-output'),
       node('grad', 'gradient'),
       node('ramp', 'color-ramp'),
     ],
     connections: [
       connect('c1', 'grad', 'out', 'ramp', 'in'),
-      connect('c2', 'ramp', 'out', 'outBase', 'in'),
-      connect('c3', 'grad', 'out', 'outRough', 'in'),
+      connect('c2', 'ramp', 'out', 'out', 'baseColor'),
+      connect('c3', 'grad', 'out', 'out', 'roughness'),
     ],
     exportSettings: { resolution, format, jpgQuality: 0.75 },
   }
@@ -60,7 +59,11 @@ const workspace: PreviewWorkspaceReader = {
 
 function setup() {
   const renderMapPixels = vi.fn(
-    async (_p: MaterialProject, _id: string, size: number): Promise<MapPixelRenderResult> => ({
+    async (
+      _p: MaterialProject,
+      _map: string,
+      size: number,
+    ): Promise<MapPixelRenderResult> => ({
       ok: true,
       width: size,
       height: size,
@@ -83,7 +86,7 @@ function setup() {
 }
 
 describe('exportMaterialProject', () => {
-  it('renders, encodes and writes every configured map in PBR order', async () => {
+  it('renders, encodes and writes all six PBR map slots in PBR order', async () => {
     const { renderer, renderMapPixels, encodeImage, writer } = setup()
     const result = await exportMaterialProject({
       project: project('2k', 'jpg'),
@@ -97,48 +100,37 @@ describe('exportMaterialProject', () => {
       ok: true,
       folder: '/materials/rock',
       metadataPath: '/materials/rock/metadata.json',
-      files: [
-        {
-          map: 'baseColor',
-          path: '/materials/rock/rock_diff_2k.jpg',
-          width: 2048,
-          height: 2048,
-          format: 'jpg',
-          bytes: 3,
-        },
-        {
-          map: 'roughness',
-          path: '/materials/rock/rock_rough_2k.jpg',
-          width: 2048,
-          height: 2048,
-          format: 'jpg',
-          bytes: 3,
-        },
-      ],
     })
+    if (!result.ok) return
+    expect(result.files).toHaveLength(6)
+    expect(result.files.map((file) => [file.map, file.path])).toEqual([
+      ['baseColor', '/materials/rock/rock_diff_2k.jpg'],
+      ['normal', '/materials/rock/rock_nor_gl_2k.jpg'],
+      ['roughness', '/materials/rock/rock_rough_2k.jpg'],
+      ['metalness', '/materials/rock/rock_metal_2k.jpg'],
+      ['ao', '/materials/rock/rock_ao_2k.jpg'],
+      ['height', '/materials/rock/rock_disp_2k.jpg'],
+    ])
+    for (const file of result.files) {
+      expect(file).toMatchObject({ width: 2048, height: 2048, format: 'jpg', bytes: 3 })
+    }
     expect(writer.ensureDirectory).toHaveBeenCalledWith('/materials/rock')
-    expect(renderMapPixels.mock.calls.map((call) => [call[1], call[2]])).toEqual([
-      ['outBase', 2048],
-      ['outRough', 2048],
-    ])
-    expect(encodeImage).toHaveBeenCalledTimes(2)
-    expect(encodeImage.mock.calls[0].slice(1)).toEqual([
-      2048,
-      2048,
-      'jpg',
-      0.75,
-    ])
-    expect(writer.writeFile).toHaveBeenCalledTimes(3)
-    const metadataCall = writer.writeFile.mock.calls[2]
+    expect(renderMapPixels.mock.calls.map((call) => [call[1], call[2]])).toEqual(
+      PBR_MAPS.map((map) => [map, 2048]),
+    )
+    expect(encodeImage).toHaveBeenCalledTimes(6)
+    expect(encodeImage.mock.calls[0].slice(1)).toEqual([2048, 2048, 'jpg', 0.75])
+    expect(writer.writeFile).toHaveBeenCalledTimes(7)
+    const metadataCall = writer.writeFile.mock.calls[6]
     expect(metadataCall[0]).toBe('/materials/rock/metadata.json')
     const metadata = JSON.parse(new TextDecoder().decode(metadataCall[1]))
     expect(metadata.schemaVersion).toBe(1)
     expect(metadata.selection.folder).toBe('/materials/rock')
     expect(metadata.selection.maps.map((entry: { key: string }) => entry.key)).toEqual([
-      'baseColor',
-      'roughness',
+      ...PBR_MAPS,
     ])
     expect(metadata.files.baseColor['2k'].jpg.size).toBe(3)
+    expect(metadata.files.height['2k'].jpg.url).toBe('/materials/rock/rock_disp_2k.jpg')
     expect(metadata.selection.maps[0].md5).toMatch(/^[0-9a-f]{32}$/)
   })
 
@@ -244,8 +236,12 @@ describe('exportMaterialProject', () => {
   it('surfaces metadata.json write failures', async () => {
     const { renderer, encodeImage, writer } = setup()
     writer.writeFile
-      .mockResolvedValueOnce({ path: '/materials/rock/rock_diff_2k.jpg', version: 'v1' })
-      .mockResolvedValueOnce({ path: '/materials/rock/rock_rough_2k.jpg', version: 'v1' })
+      .mockResolvedValueOnce({ path: '/a', version: 'v1' })
+      .mockResolvedValueOnce({ path: '/b', version: 'v1' })
+      .mockResolvedValueOnce({ path: '/c', version: 'v1' })
+      .mockResolvedValueOnce({ path: '/d', version: 'v1' })
+      .mockResolvedValueOnce({ path: '/e', version: 'v1' })
+      .mockResolvedValueOnce({ path: '/f', version: 'v1' })
       .mockRejectedValueOnce(new Error('metadata write failed'))
     const result = await exportMaterialProject({
       project: project(),
@@ -260,6 +256,6 @@ describe('exportMaterialProject', () => {
       expect(result.error).toContain('metadata.json')
       expect(result.error).toContain('metadata write failed')
     }
-    expect(writer.writeFile).toHaveBeenCalledTimes(3)
+    expect(writer.writeFile).toHaveBeenCalledTimes(7)
   })
 })

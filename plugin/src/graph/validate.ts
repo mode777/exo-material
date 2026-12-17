@@ -1,10 +1,4 @@
-import {
-  MAP_OUTPUT_KINDS,
-  PBR_MAP_LABELS,
-  findPort,
-  getNodeDefinition,
-  isPbrMap,
-} from './catalog'
+import { findPort, getNodeDefinition } from './catalog'
 import type {
   GraphConnection,
   GraphNode,
@@ -70,20 +64,6 @@ export function portConnectionError(
 
   if (sourcePort.kind === 'any') {
     return `Output port "${from.portId}" has no concrete data kind.`
-  }
-
-  if (targetPort.kind === 'any') {
-    if (targetNode.type === 'map-output' && to.portId === 'in') {
-      const mapValue = targetNode.params.map
-      if (typeof mapValue !== 'string' || !isPbrMap(mapValue)) {
-        return `Map Output node "${targetNode.id}" has an invalid map setting.`
-      }
-      const expected = MAP_OUTPUT_KINDS[mapValue]
-      if (sourcePort.kind !== expected) {
-        return `Map output "${PBR_MAP_LABELS[mapValue]}" expects a ${expected} input but received ${sourcePort.kind}.`
-      }
-    }
-    return null
   }
 
   if (sourcePort.kind !== targetPort.kind) {
@@ -201,8 +181,7 @@ export function validateProject(project: MaterialProject): ValidationIssue[] {
   }
 
   const nodeIds = new Set<string>()
-  const mapOutputs = new Map<string, string>()
-  let mapOutputCount = 0
+  let materialOutputCount = 0
 
   for (const node of project.nodes) {
     if (nodeIds.has(node.id)) {
@@ -231,27 +210,21 @@ export function validateProject(project: MaterialProject): ValidationIssue[] {
       })
     }
 
-    if (node.type === 'map-output') {
-      mapOutputCount += 1
-      const mapValue = node.params.map
-      if (typeof mapValue === 'string' && isPbrMap(mapValue)) {
-        const existing = mapOutputs.get(mapValue)
-        if (existing) {
-          add(
-            'error',
-            'duplicate-map-output',
-            `Map output "${PBR_MAP_LABELS[mapValue]}" is configured by more than one node ("${existing}" and "${node.id}").`,
-            { nodeId: node.id },
-          )
-        } else {
-          mapOutputs.set(mapValue, node.id)
-        }
+    if (node.type === 'material-output') {
+      materialOutputCount += 1
+      if (materialOutputCount > 1) {
+        add(
+          'error',
+          'duplicate-material-output',
+          `Duplicate Material Output node "${node.id}"; a graph may contain only one Material Output node.`,
+          { nodeId: node.id },
+        )
       }
     }
   }
 
-  if (mapOutputCount === 0) {
-    add('error', 'missing-map-output', 'Graph has no Map Output node.')
+  if (materialOutputCount === 0) {
+    add('error', 'missing-material-output', 'Graph has no Material Output node.')
   }
 
   const connectionIds = new Set<string>()

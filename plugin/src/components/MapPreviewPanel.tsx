@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { PbrMap } from '../graph/catalog'
 import type { MaterialProject } from '../graph/types'
 import { PREVIEW_SIZE, getPreviewMapOutputs } from '../webgpu/graphPlan'
 import { WebGpuPreviewRenderer } from '../webgpu/previewRenderer'
@@ -14,10 +15,10 @@ export function MapPreviewPanel({
   workspace: PreviewWorkspaceReader
 }) {
   const options = getPreviewMapOutputs(project)
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
-  const activeNodeId = options.some((option) => option.nodeId === selectedNodeId)
-    ? selectedNodeId
-    : (options[0]?.nodeId ?? null)
+  const [selectedMap, setSelectedMap] = useState<PbrMap | null>(null)
+  const activeMap = options.some((option) => option.map === selectedMap)
+    ? selectedMap
+    : (options[0]?.map ?? null)
   const [status, setStatus] = useState<PreviewStatus>('initializing')
   const [error, setError] = useState<string | null>(null)
   const [rendererReady, setRendererReady] = useState(false)
@@ -60,7 +61,7 @@ export function MapPreviewPanel({
     if (!rendererReady) return
     const renderer = rendererRef.current
     if (!renderer) return
-    if (!activeNodeId) {
+    if (!activeMap) {
       setStatus('idle')
       setError(null)
       return
@@ -69,7 +70,7 @@ export function MapPreviewPanel({
     setStatus('rendering')
     setError(null)
     void renderer
-      .renderProject(project, activeNodeId, workspace)
+      .renderProject(project, activeMap, workspace)
       .then((result) => {
         if (token !== renderToken.current) return
         if (result.ok) {
@@ -85,7 +86,7 @@ export function MapPreviewPanel({
         setStatus('error')
         setError(renderError instanceof Error ? renderError.message : String(renderError))
       })
-  }, [project, activeNodeId, rendererReady, workspace])
+  }, [project, activeMap, rendererReady, workspace])
 
   return (
     <section className="map-preview-panel" aria-label="Map preview">
@@ -95,18 +96,18 @@ export function MapPreviewPanel({
           <span>Map</span>
           <select
             aria-label="Preview map"
-            value={activeNodeId ?? ''}
-            onChange={(event) => setSelectedNodeId(event.target.value)}
+            value={activeMap ?? ''}
+            onChange={(event) => setSelectedMap(event.target.value as PbrMap)}
           >
             {options.map((option) => (
-              <option key={option.nodeId} value={option.nodeId}>
+              <option key={option.map} value={option.map}>
                 {option.label}
               </option>
             ))}
           </select>
         </label>
       ) : (
-        <p className="hint">Add a Map Output node to preview a map.</p>
+        <p className="hint">Connect a Material Output map to preview a map.</p>
       )}
       <canvas
         ref={canvasRef}

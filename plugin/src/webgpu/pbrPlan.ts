@@ -3,7 +3,8 @@ import { validateProject } from '../graph/validate'
 import type { ExportResolution, MaterialProject } from '../graph/types'
 import {
   buildPreviewPlan,
-  getPreviewMapOutputs,
+  findMaterialOutput,
+  getMaterialOutputConnection,
   textureKey,
   type PreviewStep,
 } from './graphPlan'
@@ -47,10 +48,6 @@ export function resolveSpherePreviewResolution(
   }
 }
 
-function isSphereMap(value: string): value is SphereMap {
-  return (SPHERE_MAPS as readonly string[]).includes(value)
-}
-
 export function buildSpherePlan(
   project: MaterialProject,
   resolution = EXPORT_RESOLUTION_PIXELS[project.exportSettings.resolution],
@@ -60,13 +57,15 @@ export function buildSpherePlan(
     return { ok: false, error: `Graph validation failed: ${errors[0].message}` }
   }
 
-  const options = getPreviewMapOutputs(project)
-  if (options.length === 0) {
-    return { ok: false, error: 'Graph has no Map Output node for the PBR sphere preview.' }
+  const outputNode = findMaterialOutput(project)
+  if (!outputNode) {
+    return { ok: false, error: 'Graph has no Material Output node for the PBR sphere preview.' }
   }
 
-  const sphereOptions = options.filter((option) => isSphereMap(option.map))
-  if (sphereOptions.length === 0) {
+  const sphereMaps = SPHERE_MAPS.filter((map) =>
+    getMaterialOutputConnection(project, map, outputNode),
+  )
+  if (sphereMaps.length === 0) {
     return {
       ok: false,
       error:
@@ -78,11 +77,11 @@ export function buildSpherePlan(
   const steps: PreviewStep[] = []
   const seen = new Set<string>()
 
-  for (const option of sphereOptions) {
-    const result = buildPreviewPlan(project, option.nodeId, resolution)
+  for (const map of sphereMaps) {
+    const result = buildPreviewPlan(project, map, resolution)
     if (!result.ok) return { ok: false, error: result.error }
-    if (!isSphereMap(option.map)) continue
-    maps[option.map] = result.plan.outputTextureKey
+    if (!result.plan.outputTextureKey) continue
+    maps[map] = result.plan.outputTextureKey
     for (const step of result.plan.steps) {
       const key = textureKey(step.nodeId, step.portId)
       if (seen.has(key)) continue

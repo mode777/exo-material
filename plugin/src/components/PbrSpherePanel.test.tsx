@@ -41,10 +41,10 @@ function makeProject(): MaterialProject {
     schemaVersion: 1,
     nodes: [
       { id: 'grad', type: 'gradient', x: 0, y: 0, params: { angle: 0, scale: 1 } },
-      { id: 'out', type: 'map-output', x: 300, y: 0, params: { map: 'roughness' } },
+      { id: 'out', type: 'material-output', x: 300, y: 0, params: {} },
     ],
     connections: [
-      { id: 'c1', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'out', portId: 'in' } },
+      { id: 'c1', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'out', portId: 'baseColor' } },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
   }
@@ -69,10 +69,10 @@ describe('PbrSpherePanel', () => {
     updated.nodes[0].params.angle = 45
     mocks.renderSphere.mockResolvedValueOnce({
       ok: false,
-      error: 'PBR sphere preview requires at least one map output',
+      error: 'Graph validation failed: Required input "Base Color / Diffuse" is not connected.',
     })
     view.rerender(<PbrSpherePanel project={updated} workspace={workspace} />)
-    expect((await screen.findByRole('alert')).textContent).toContain('requires at least one')
+    expect((await screen.findByRole('alert')).textContent).toContain('Graph validation failed')
     expect(mocks.renderSphere).toHaveBeenLastCalledWith(updated, workspace, { yaw: 0, pitch: 0 })
   })
 

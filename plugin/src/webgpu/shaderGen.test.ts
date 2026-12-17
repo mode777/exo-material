@@ -147,7 +147,7 @@ describe('shader generation', () => {
   })
 
   it('rejects unsupported node types and invalid ports', () => {
-    expect(() => generateNodeShader(step('map-output', { map: 'baseColor' }))).toThrow(
+    expect(() => generateNodeShader(step('material-output', {}))).toThrow(
       /Unsupported preview node type/,
     )
     expect(() => generateNodeShader({ ...step('noise'), nodeType: 'mystery' })).toThrow(
