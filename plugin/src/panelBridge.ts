@@ -5,6 +5,8 @@ import type {
   EditorActivePayload,
   LocalEvent,
   LocalEventTopic,
+  PanelAction,
+  PanelResult,
   PluginPermission,
   ShellEvent,
   TextFileContent,
@@ -18,6 +20,7 @@ import type { PreviewWorkspaceReader } from './webgpu/workspaceSources'
 export const MATERIAL_STATE_TOPIC: LocalEventTopic = 'local/material-state'
 export const MATERIAL_STATE_REQUEST_TOPIC: LocalEventTopic = 'local/material-state-request'
 export const MATERIAL_COMMAND_TOPIC: LocalEventTopic = 'local/material-command'
+export const MATERIAL_PANEL_ID = 'material-sidebar'
 
 export interface MaterialStateSnapshot {
   instanceId: string
@@ -88,9 +91,15 @@ export interface PanelViewClient {
 
 export interface EditorPanelClient {
   readonly instanceId: string | null
+  readonly initialization?: {
+    readonly plugin?: {
+      readonly id?: string
+    }
+  }
   readonly capabilities?: {
     readonly localEvents?: boolean
     readonly editorContext?: boolean
+    readonly requestPanel?: boolean
   }
   publishLocal(
     topic: LocalEventTopic,
@@ -100,6 +109,13 @@ export interface EditorPanelClient {
   onLocalEvent<T = unknown>(
     topic: LocalEventTopic,
     listener: (event: LocalEvent<T>) => void,
+  ): () => void
+  requestPanel?(panel: string, action: PanelAction): Promise<PanelResult>
+  subscribe?(topic: 'editor/active'): Promise<unknown>
+  unsubscribe?(topic: 'editor/active'): void
+  onEvent?(
+    topic: 'editor/active',
+    listener: (event: ShellEvent<EditorActivePayload>) => void,
   ): () => void
 }
 
@@ -116,6 +132,16 @@ export interface EditorPanelSyncOptions {
     path: string
     content: string
   } | null
+}
+
+export interface EditorPanelAutoShowOptions {
+  editor?: EditorPanelClient | null
+  path?: string
+  enabled?: boolean
+}
+
+export interface EditorPanelAutoShowResult {
+  statusError: string | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -560,4 +586,116 @@ export function useEditorPanelSync(options: EditorPanelSyncOptions): EditorPanel
   }, [editor, canSync, enabled, instanceId, path, content])
 
   return { statusError }
+}
+
+export function useEditorPanelAutoShow(
+  options: EditorPanelAutoShowOptions,
+): EditorPanelAutoShowResult {
+  const { editor, enabled = true } = options
+  const [requestError, setRequestError] = useState<string | null>(null)
+  const [subscribeError, setSubscribeError] = useState<string | null>(null)
+  const inFlightRef = useRef<Promise<void> | null>(null)
+
+  const instanceId = editor?.instanceId ?? null
+  const pluginId = editor?.initialization?.plugin?.id ?? null
+  const supportsRequestPanel =
+    editor?.capabilities?.requestPanel === true && typeof editor.requestPanel === 'function'
+  const supportsEditorContext = editor?.capabilities?.editorContext !== false
+
+  useEffect(() => {
+    setRequestError(null)
+    setSubscribeError(null)
+    inFlightRef.current = null
+    if (!editor || !enabled || !supportsRequestPanel) return
+
+    let cancelled = false
+    const client = editor
+    const requestFailureMessage = (error: unknown): string =>
+      `Could not open the Material panel automatically: ${messageOf(error)}. You can open it from Exo's panel controls.`
+    const subscribeFailureMessage = (error: unknown): string =>
+      `Could not subscribe to editor/active events: ${messageOf(error)}. The Material panel may not follow active editor switches.`
+
+    const requestShow = () => {
+      if (cancelled || inFlightRef.current) return
+      let requested: Promise<PanelResult>
+      try {
+        requested = Promise.resolve(client.requestPanel!(MATERIAL_PANEL_ID, 'show'))
+      } catch (error) {
+        setRequestError(requestFailureMessage(error))
+        return
+      }
+      const request = requested.then(
+        () => {
+          if (!cancelled) setRequestError(null)
+        },
+        (error: unknown) => {
+          if (!cancelled) setRequestError(requestFailureMessage(error))
+        },
+      )
+      inFlightRef.current = request
+      void request.then(() => {
+        if (inFlightRef.current === request) inFlightRef.current = null
+      })
+    }
+
+    const detachCallbacks: Array<() => void> = []
+    let subscribed = false
+    if (
+      supportsEditorContext &&
+      instanceId &&
+      pluginId &&
+      typeof client.onEvent === 'function' &&
+      typeof client.subscribe === 'function'
+    ) {
+      let active = false
+      detachCallbacks.push(
+        client.onEvent!('editor/active', (event) => {
+          const payload = event.payload
+          if (!isRecord(payload) || typeof payload.pluginId !== 'string') return
+          if (
+            payload.active === true &&
+            payload.pluginId === pluginId &&
+            payload.instanceId === instanceId
+          ) {
+            if (active) return
+            active = true
+            requestShow()
+            return
+          }
+          active = false
+        }),
+      )
+      subscribed = true
+      let subscribing: Promise<unknown>
+      try {
+        subscribing = Promise.resolve(client.subscribe!('editor/active'))
+      } catch (error) {
+        subscribing = Promise.reject(error)
+      }
+      void subscribing.catch((error: unknown) => {
+        if (cancelled) return
+        setSubscribeError(subscribeFailureMessage(error))
+      })
+    }
+
+    requestShow()
+
+    return () => {
+      cancelled = true
+      inFlightRef.current = null
+      for (const detach of detachCallbacks.splice(0)) detach()
+      if (subscribed && typeof client.unsubscribe === 'function') {
+        client.unsubscribe('editor/active')
+      }
+    }
+  }, [
+    editor,
+    enabled,
+    instanceId,
+    pluginId,
+    supportsRequestPanel,
+    supportsEditorContext,
+  ])
+
+  return { statusError: requestError ?? subscribeError }
 }

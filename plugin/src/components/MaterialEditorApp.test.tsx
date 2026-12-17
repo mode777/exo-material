@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
 import type {
   DisposeReason,
+  EditorActivePayload,
   FileChangedPayload,
   LocalEvent,
   LocalEventTopic,
+  PanelAction,
+  PanelResult,
   SaveContent,
   SaveResult,
   ShellErrorPayload,
+  ShellEvent,
 } from '@exo/plugin-sdk'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +19,7 @@ import type { MaterialProject } from '../graph/types'
 import { validateProject } from '../graph/validate'
 import {
   MATERIAL_COMMAND_TOPIC,
+  MATERIAL_PANEL_ID,
   MATERIAL_STATE_REQUEST_TOPIC,
   MATERIAL_STATE_TOPIC,
   type EditorPanelClient,
@@ -176,6 +181,56 @@ function deferred<T>() {
     reject = rej
   })
   return { promise, resolve, reject }
+}
+
+function makeAutoShowEditor(
+  options: { requestPanelSupported?: boolean; requestPanelError?: Error } = {},
+) {
+  const activeListeners = new Set<(event: ShellEvent<EditorActivePayload>) => void>()
+  const localListeners = new Map<LocalEventTopic, Set<(event: LocalEvent) => void>>()
+  const requestPanel = vi.fn(
+    async (panel: string, action: PanelAction): Promise<PanelResult> => {
+      if (options.requestPanelError) throw options.requestPanelError
+      return { panel, open: action !== 'hide' }
+    },
+  )
+  const subscribe = vi.fn(async () => ({ seq: 1 }))
+  const unsubscribe = vi.fn(() => undefined)
+  const onEvent = vi.fn(
+    (topic: 'editor/active', listener: (event: ShellEvent<EditorActivePayload>) => void) => {
+      if (topic === 'editor/active') activeListeners.add(listener)
+      return () => activeListeners.delete(listener)
+    },
+  )
+  const editor: EditorPanelClient = {
+    instanceId: 'editor-1',
+    initialization: { plugin: { id: 'com.mode777.exomaterial' } },
+    capabilities: {
+      localEvents: true,
+      editorContext: true,
+      requestPanel: options.requestPanelSupported !== false,
+    },
+    publishLocal: vi.fn(async (topic: LocalEventTopic) => ({ topic, seq: 1 })),
+    subscribeLocal: vi.fn(async (topic: LocalEventTopic) => ({ topic, seq: 1 })),
+    onLocalEvent: (topic, listener) => {
+      let set = localListeners.get(topic)
+      if (!set) {
+        set = new Set()
+        localListeners.set(topic, set)
+      }
+      set.add(listener as (event: LocalEvent) => void)
+      return () => set?.delete(listener as (event: LocalEvent) => void)
+    },
+    requestPanel,
+    subscribe,
+    unsubscribe,
+    onEvent,
+  }
+  const emitActive = (payload: EditorActivePayload): void => {
+    const event = { topic: 'editor/active', seq: 1, payload } as ShellEvent<EditorActivePayload>
+    for (const listener of [...activeListeners]) listener(event)
+  }
+  return { editor, requestPanel, subscribe, unsubscribe, emitActive }
 }
 
 function pickMaterialButton(): HTMLButtonElement {
@@ -649,19 +704,18 @@ function makeTwoConnectionProject(): MaterialProject {
     schemaVersion: 1,
     nodes: [
       { id: 'mat', type: 'material', x: 10, y: 20, params: { folder: '/rocks' } },
-      { id: 'out1', type: 'map-output', x: 300, y: 20, params: { map: 'baseColor' } },
-      { id: 'out2', type: 'map-output', x: 300, y: 220, params: { map: 'roughness' } },
+      { id: 'out', type: 'material-output', x: 300, y: 20, params: {} },
     ],
     connections: [
       {
         id: 'connection-1',
         from: { nodeId: 'mat', portId: 'diffuse' },
-        to: { nodeId: 'out1', portId: 'in' },
+        to: { nodeId: 'out', portId: 'baseColor' },
       },
       {
         id: 'connection-2',
         from: { nodeId: 'mat', portId: 'roughness' },
-        to: { nodeId: 'out2', portId: 'in' },
+        to: { nodeId: 'out', portId: 'roughness' },
       },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
@@ -674,7 +728,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     project.connections = []
     const { session } = await renderEditor(project)
     const outPort = portButton('mat output diffuse')
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
 
     fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(inPort, { clientX: 300, clientY: 120 })
@@ -687,7 +741,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(projectFromSession(session).connections).toHaveLength(1)
     expect(projectFromSession(session).connections[0]).toMatchObject({
       from: { nodeId: 'mat', portId: 'diffuse' },
-      to: { nodeId: 'out', portId: 'in' },
+      to: { nodeId: 'out', portId: 'baseColor' },
     })
     expect(session.getState().dirty).toBe(true)
   })
@@ -696,7 +750,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     const project = makeProject()
     project.connections = []
     const { session } = await renderEditor(project)
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
     const outPort = portButton('mat output diffuse')
 
     fireEvent.mouseDown(inPort, { button: 0, clientX: 300, clientY: 120 })
@@ -707,7 +761,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(projectFromSession(session).connections).toHaveLength(1)
     expect(projectFromSession(session).connections[0]).toMatchObject({
       from: { nodeId: 'mat', portId: 'diffuse' },
-      to: { nodeId: 'out', portId: 'in' },
+      to: { nodeId: 'out', portId: 'baseColor' },
     })
     expect(session.getState().dirty).toBe(true)
   })
@@ -731,7 +785,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
       toJSON: () => ({}),
     })
     const outPort = portButton('mat output diffuse')
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
 
     fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(window, { clientX: 130, clientY: 90 })
@@ -820,20 +874,20 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(pendingWire()).toBeNull()
   })
 
-  it('shows a forbidden state for Map Output map-kind mismatch', async () => {
+  it('shows a forbidden state for Material Output map-kind mismatch', async () => {
     const project = makeProject()
     project.connections = []
     const { session } = await renderEditor(project)
     const before = session.getState().content
     const source = portButton('mat output roughness')
-    const target = portButton('out input in')
+    const target = portButton('out input baseColor')
 
     fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
     expect(target.dataset.dropState).toBe('forbidden')
     fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
 
-    expect(screen.getByRole('alert').textContent).toMatch(/expects a color/)
+    expect(screen.getByRole('alert').textContent).toMatch(/Cannot connect gray output/)
     expect(session.getState().content).toBe(before)
   })
 
@@ -841,7 +895,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     const { session } = await renderEditor(makeProject())
     const before = session.getState().content
     const source = portButton('mat output diffuse')
-    const target = portButton('out input in')
+    const target = portButton('out input baseColor')
 
     fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
@@ -899,7 +953,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/two output ports/)
     expect(session.getState().content).toBe(before)
 
-    const inputSource = portButton('out input in')
+    const inputSource = portButton('out input baseColor')
     const inputTarget = portButton('blur input in')
     fireEvent.mouseDown(inputSource, { button: 0, clientX: 300, clientY: 120 })
     fireEvent.mouseMove(inputTarget, { clientX: 400, clientY: 300 })
@@ -914,7 +968,7 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     project.connections = []
     const { session } = await renderEditor(project)
     const outPort = portButton('mat output diffuse')
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
 
     fireEvent.mouseDown(outPort, { button: 0, clientX: 100, clientY: 100 })
     fireEvent.mouseMove(window, { clientX: 102, clientY: 101 })
@@ -931,11 +985,11 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     project.connections = []
     const { session } = await renderEditor(project)
     const outPort = portButton('mat output diffuse')
-    const inPort = portButton('out input in')
+    const inPort = portButton('out input baseColor')
 
     fireEvent.click(portButton('mat output normal'))
     fireEvent.click(inPort)
-    expect(screen.getByRole('alert').textContent).toMatch(/expects a color/)
+    expect(screen.getByRole('alert').textContent).toMatch(/Cannot connect normal output/)
     fireEvent.click(outPort)
     expect(screen.getByText(/Connecting from mat \(diffuse\)/)).toBeTruthy()
 
@@ -988,12 +1042,12 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(document.querySelector('.wire.selected')).toBeNull()
   })
 
-  it('clears stale wire selection after sidebar removal', async () => {
+  it('clears stale wire selection after toolbar removal', async () => {
     const { session } = await renderEditor(makeProject())
     fireEvent.click(hitFor('connection-1'))
     expect(screen.getByRole('button', { name: 'Remove selected connection' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove connection connection-1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove selected connection' }))
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Remove selected connection' })).toBeNull()
     })
@@ -1055,10 +1109,10 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(document.querySelector('.wire.selected')).toBeNull()
   })
 
-  it('removes the selected connection from the toolbar and keeps sidebar removal', async () => {
+  it('removes the selected connection from the toolbar', async () => {
     const { session } = await renderEditor(makeProject())
     fireEvent.click(hitFor('connection-1'))
-    expect(screen.getByRole('button', { name: 'Remove connection connection-1' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Remove selected connection' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove selected connection' }))
     expect(projectFromSession(session).connections).toEqual([])
@@ -1067,16 +1121,24 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
   })
 
   it('ignores Delete and Backspace while editing node parameters', async () => {
-    const { session } = await renderEditor(makeProject())
+    const project = makeProject()
+    project.nodes.push({
+      id: 'math',
+      type: 'math',
+      x: 300,
+      y: 250,
+      params: { operation: 'multiply' },
+    })
+    const { session } = await renderEditor(project)
     fireEvent.click(hitFor('connection-1'))
     const before = session.getState().content
 
     const folderInput = screen.getByLabelText('Material folder')
     fireEvent.keyDown(folderInput, { key: 'Backspace' })
     fireEvent.keyDown(folderInput, { key: 'Delete' })
-    const outCard = document.querySelector('[data-node-id="out"]') as HTMLElement
-    const mapSelect = within(outCard).getByLabelText('Map')
-    fireEvent.keyDown(mapSelect, { key: 'Delete' })
+    const mathCard = document.querySelector('[data-node-id="math"]') as HTMLElement
+    const operationSelect = within(mathCard).getByLabelText('Operation')
+    fireEvent.keyDown(operationSelect, { key: 'Delete' })
 
     const editable = document.createElement('div')
     editable.setAttribute('contenteditable', 'true')
@@ -1101,5 +1163,56 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(session.getState().content).toBe(before)
     expect(session.getState().dirty).toBe(false)
     expect(projectFromSession(session).connections).toHaveLength(1)
+  })
+})
+
+describe('MaterialEditorApp panel auto-show', () => {
+  it('requests the material-sidebar panel show after opening and on matching active-tab events', async () => {
+    const auto = makeAutoShowEditor()
+    await renderEditor(makeProject(), auto.editor)
+
+    await waitFor(() =>
+      expect(auto.requestPanel).toHaveBeenCalledWith(MATERIAL_PANEL_ID, 'show'),
+    )
+    expect(screen.getByText('Material Input')).toBeTruthy()
+
+    act(() =>
+      auto.emitActive({
+        active: true,
+        pluginId: 'com.mode777.exomaterial',
+        path: '/materials/rock.material.json',
+        instanceId: 'editor-1',
+      }),
+    )
+    await waitFor(() => expect(auto.requestPanel).toHaveBeenCalledTimes(2))
+    expect(auto.requestPanel.mock.calls.every(([, action]) => action === 'show')).toBe(true)
+  })
+
+  it('renders without an error when panel requests are unsupported', async () => {
+    const auto = makeAutoShowEditor({ requestPanelSupported: false })
+    await renderEditor(makeProject(), auto.editor)
+
+    expect(auto.requestPanel).not.toHaveBeenCalled()
+    expect(screen.queryByText(/Could not open the Material panel automatically/)).toBeNull()
+    expect(screen.getByText('Material Input')).toBeTruthy()
+    expect(document.querySelector('.editor-frame')).toBeTruthy()
+  })
+
+  it('shows an actionable non-blocking message while keeping the graph usable when a request rejects', async () => {
+    const auto = makeAutoShowEditor({ requestPanelError: new Error('shell offline') })
+    const { session } = await renderEditor(makeProject(), auto.editor)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(
+      /Could not open the Material panel automatically: shell offline/,
+    )
+    expect(alert.textContent).toMatch(/panel controls/)
+    expect(screen.getByText('Material Input')).toBeTruthy()
+    expect(document.querySelector('.editor-frame')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Node type to add'), { target: { value: 'noise' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add node' }))
+    expect(session.getState().dirty).toBe(true)
+    expect(screen.getByRole('alert').textContent).toMatch(/Could not open the Material panel/)
   })
 })
