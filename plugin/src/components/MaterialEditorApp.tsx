@@ -107,18 +107,6 @@ function MaterialEditor({
 
   return (
     <main className="app">
-      <header className="app-header">
-        <div>
-          <h1>Exo Material</h1>
-          <p className="file-path" title={state.path}>
-            {state.path}
-          </p>
-        </div>
-        <span className={state.dirty ? 'status-dirty' : 'status-saved'}>
-          {state.dirty ? 'Unsaved changes' : 'Saved'}
-        </span>
-      </header>
-
       {panelSync.statusError ? (
         <p role="alert" className="error">
           {panelSync.statusError}

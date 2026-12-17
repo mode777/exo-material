@@ -115,24 +115,6 @@ select {
   white-space: nowrap;
 }
 
-.status-dirty,
-.status-saved {
-  flex: none;
-  padding: 2px 8px;
-  border: 1px solid var(--exo-border);
-  border-radius: 999px;
-  background: var(--exo-surface);
-  font-size: 0.9em;
-}
-
-.status-dirty {
-  color: var(--exo-warning);
-}
-
-.status-saved {
-  color: var(--exo-success);
-}
-
 .hint {
   margin: 0;
   color: var(--exo-muted-fg);

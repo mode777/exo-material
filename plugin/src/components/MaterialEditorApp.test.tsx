@@ -196,6 +196,17 @@ describe('MaterialEditorApp graph editor', () => {
     expect(document.querySelector('textarea')).toBeNull()
   })
 
+  it('renders the ready editor without an application header, title, path, or status pill', async () => {
+    await renderEditor(makeProject())
+    expect(document.querySelector('header.app-header')).toBeNull()
+    expect(document.querySelector('header')).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Exo Material' })).toBeNull()
+    expect(screen.queryByText('/materials/rock.material.json')).toBeNull()
+    expect(screen.queryByText('Saved')).toBeNull()
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
+  })
+
+
   it('adds a node, edits a parameter, saves and updates dirty state', async () => {
     const { bridge, session } = await renderEditor('')
     fireEvent.change(screen.getByLabelText('Node type to add'), { target: { value: 'noise' } })
@@ -217,8 +228,9 @@ describe('MaterialEditorApp graph editor', () => {
     const saveContent = await bridge.emitSaveRequest()
     expect('text' in saveContent && saveContent.text).toContain('"scale": 16')
     act(() => bridge.emitSaveResult({ ok: true, version: 'v2' }))
-    expect(await screen.findByText('Saved')).toBeTruthy()
-    expect(session.getState().dirty).toBe(false)
+    await waitFor(() => expect(session.getState().dirty).toBe(false))
+    expect(screen.queryByText('Saved')).toBeNull()
+    expect(screen.queryByText('Unsaved changes')).toBeNull()
   })
 
   it('connects a valid output to an input through the graph editor', async () => {
@@ -452,6 +464,22 @@ describe('MaterialEditorApp graph editor', () => {
 
     expect(projectFromSession(session).nodes.map((node) => node.id)).toEqual(['out'])
     expect(session.getState().content).toBe(before)
+  })
+
+  it('shows the boot heading and alert when no session is supplied', () => {
+    render(<MaterialEditorApp />)
+    expect(screen.getByRole('heading', { name: 'Exo Material' })).toBeTruthy()
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toBe('Material editor session is unavailable.')
+    expect(document.querySelector('.editor-layout')).toBeNull()
+  })
+
+  it('shows the boot heading and alert when a boot error is supplied', () => {
+    render(<MaterialEditorApp bootError="Failed to boot material editor." />)
+    expect(screen.getByRole('heading', { name: 'Exo Material' })).toBeTruthy()
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toBe('Failed to boot material editor.')
+    expect(document.querySelector('.editor-layout')).toBeNull()
   })
 
   it('shows an actionable parse error for invalid project JSON', async () => {
