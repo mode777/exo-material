@@ -153,6 +153,7 @@ select {
 .graph-editor {
   display: flex;
   flex-direction: column;
+  flex: 1;
   gap: 8px;
   min-width: 0;
   min-height: 0;
@@ -169,6 +170,24 @@ select {
   background: var(--exo-surface);
 }
 
+.toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--exo-border);
+}
+
+.tool-toggle[aria-pressed='true'] {
+  border-color: var(--exo-accent);
+  background: var(--exo-accent);
+  color: var(--exo-accent-fg);
+}
+
+.tool-toggle[aria-pressed='true']:hover:not(:disabled) {
+  background: var(--exo-accent-hover);
+}
+
 .toolbar-field {
   display: flex;
   align-items: center;
@@ -182,16 +201,34 @@ select {
 .graph-canvas {
   position: relative;
   flex: 1;
-  min-height: 360px;
-  overflow: auto;
+  min-height: 0;
+  overflow: hidden;
   border: 1px solid var(--exo-border);
   border-radius: var(--exo-radius);
   background: var(--exo-bg);
+  outline: none;
+}
+
+.graph-canvas.tool-pan {
+  cursor: grab;
+}
+
+.graph-canvas.tool-zoom {
+  cursor: zoom-in;
+}
+
+.graph-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
 }
 
 .graph-wires {
   position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
+  overflow: visible;
   pointer-events: none;
 }
 
@@ -496,7 +533,11 @@ select {
   }
 
   .graph-canvas {
+    flex: none;
+    height: 320px;
     min-height: 320px;
+    max-height: 60vh;
+    overflow: hidden;
   }
 }
 
