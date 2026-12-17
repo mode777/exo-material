@@ -35,8 +35,8 @@ interface NodeCardProps {
     direction: 'input' | 'output',
     event: ReactMouseEvent<HTMLButtonElement>,
   ) => void
-  pickingMaterial?: boolean
-  onPickMaterial?: () => void
+  activeParamKey?: string | null
+  onParamAction?: (paramKey: string) => void
   preview?: NodePreviewState | null
 }
 
@@ -143,8 +143,8 @@ export function NodeCard({
   onParamChange,
   onPortClick,
   onPortMouseDown,
-  pickingMaterial = false,
-  onPickMaterial,
+  activeParamKey = null,
+  onParamAction,
   preview = null,
 }: NodeCardProps) {
   const previewable = hasNodePreview(definition)
@@ -295,26 +295,26 @@ export function NodeCard({
       {definition.params.length > 0 ? (
         <div className="node-params">
           {definition.params.map((param) => {
-            const isMaterialFolder = node.type === 'material' && param.key === 'folder'
+            const busy = activeParamKey === param.key
             return (
               <div key={param.key} className="node-param">
                 <label className="node-param-label">
                   <span>{param.label}</span>
                   <ParamControl node={node} param={param} onParamChange={onParamChange} />
                 </label>
-                {isMaterialFolder ? (
+                {param.action ? (
                   <button
                     type="button"
                     className="node-param-picker"
-                    disabled={pickingMaterial}
-                    aria-busy={pickingMaterial}
+                    disabled={busy}
+                    aria-busy={busy}
                     onMouseDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
                       event.stopPropagation()
-                      onPickMaterial?.()
+                      onParamAction?.(param.key)
                     }}
                   >
-                    Pick material…
+                    {param.action.label}
                   </button>
                 ) : null}
               </div>

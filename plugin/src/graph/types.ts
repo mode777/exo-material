@@ -1,35 +1,53 @@
 export const PROJECT_SCHEMA_VERSION = 1
 
 export type PortKind = 'color' | 'gray' | 'normal'
+export type PbrChannel =
+  | 'baseColor'
+  | 'normal'
+  | 'roughness'
+  | 'metalness'
+  | 'ao'
+  | 'height'
+export type RgbaColor = readonly [number, number, number, number]
+export type ParamActionMetadata = {
+  id: string
+  label: string
+}
+
 export type PortDefinition = {
   id: string
   label: string
   kind: PortKind | 'any'
   optional?: boolean
+  defaultRgba?: RgbaColor
+  exportSuffix?: string
+  pbrChannel?: PbrChannel
 }
 
 export type ParamValue = number | string
 export type ParamValues = Record<string, ParamValue>
 
+type ParamDefinitionBase = {
+  key: string
+  label: string
+  action?: ParamActionMetadata
+}
+
 export type ParamDefinition =
-  | {
-      key: string
-      label: string
+  | (ParamDefinitionBase & {
       type: 'number'
       defaultValue: number
       min?: number
       max?: number
       step?: number
-    }
-  | { key: string; label: string; type: 'string'; defaultValue: string }
-  | {
-      key: string
-      label: string
+    })
+  | (ParamDefinitionBase & { type: 'string'; defaultValue: string })
+  | (ParamDefinitionBase & {
       type: 'select'
       defaultValue: string
       options: Array<{ value: string; label: string }>
-    }
-  | { key: string; label: string; type: 'color'; defaultValue: string }
+    })
+  | (ParamDefinitionBase & { type: 'color'; defaultValue: string })
 
 export type NodeCategory =
   | 'generator'
@@ -41,6 +59,13 @@ export type NodeCategory =
   | 'channel'
   | 'output'
 
+export interface OutputNodeCapability {
+  singleton: true
+  defaultOnBlank?: { x: number; y: number }
+  missingCode: string
+  duplicateCode: string
+}
+
 export interface NodeDefinition {
   type: string
   label: string
@@ -49,6 +74,7 @@ export interface NodeDefinition {
   inputs: PortDefinition[]
   outputs: PortDefinition[]
   params: ParamDefinition[]
+  outputNode?: OutputNodeCapability
 }
 
 export interface GraphNode {

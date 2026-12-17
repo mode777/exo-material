@@ -1,8 +1,5 @@
-import {
-  PBR_MAPS,
-  PBR_MAP_LABELS,
-  type PbrMap,
-} from '../graph/catalog'
+import { getOutputSlotsForProject } from '../framework/outputNode'
+import type { PbrMap } from '../graph/catalog'
 import type { MaterialProject, ExportFormat } from '../graph/types'
 import { validateProject } from '../graph/validate'
 import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
@@ -88,20 +85,22 @@ export async function exportMaterialProject(
 
   const files: ExportFileResult[] = []
   const metadataMaps: MetadataMapInput[] = []
-  for (const map of PBR_MAPS) {
+  for (const slot of getOutputSlotsForProject(project)) {
+    const map = slot.id
+    const mapLabel = slot.label
     let rendered: MapPixelRenderResult
     try {
       rendered = await renderer.renderMapPixels(project, map, size, workspace)
     } catch (error) {
       return {
         ok: false,
-        error: `Could not render ${PBR_MAP_LABELS[map]}: ${errorMessage(error)}`,
+        error: `Could not render ${mapLabel}: ${errorMessage(error)}`,
       }
     }
     if (!rendered.ok) {
       return {
         ok: false,
-        error: `Could not render ${PBR_MAP_LABELS[map]}: ${rendered.error}`,
+        error: `Could not render ${mapLabel}: ${rendered.error}`,
       }
     }
 
@@ -117,7 +116,7 @@ export async function exportMaterialProject(
     } catch (error) {
       return {
         ok: false,
-        error: `Could not encode ${PBR_MAP_LABELS[map]} as ${format.toUpperCase()}: ${errorMessage(error)}`,
+        error: `Could not encode ${mapLabel} as ${format.toUpperCase()}: ${errorMessage(error)}`,
       }
     }
 
@@ -129,7 +128,7 @@ export async function exportMaterialProject(
     }
     files.push({
       map,
-      mapLabel: PBR_MAP_LABELS[map],
+      mapLabel,
       path,
       width: rendered.width,
       height: rendered.height,

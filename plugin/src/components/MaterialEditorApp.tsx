@@ -109,7 +109,7 @@ function MaterialEditor({
     enabled: panelEnabled,
   })
 
-  const pickMaterialFolder = () => session.pickMaterialFolder()
+  const actionServices = useMemo(() => session.getParamActionServices(), [session])
   const workspace = useMemo<PreviewWorkspaceReader>(
     () => ({
       readText: (path) => session.readTextFile(path),
@@ -154,7 +154,7 @@ function MaterialEditor({
             onChange={updateProject}
             selectedNodeId={selectedNodeId}
             onSelectNode={setSelectedNodeId}
-            pickMaterialFolder={pickMaterialFolder}
+            actionServices={actionServices}
             workspace={workspace}
           />
         </div>

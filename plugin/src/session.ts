@@ -5,7 +5,14 @@ import type {
   SaveResult,
   ShellErrorPayload,
 } from '@exo/plugin-sdk'
-import { pickMaterialFolder, type PickMaterialFolderResult } from './materialPicker'
+import type { ParamActionServices } from './framework/nodeContract'
+import type { GraphNode } from './graph/types'
+import { listNodeRegistrations } from './framework/nodeRegistry'
+
+export type PickMaterialFolderResult =
+  | { status: 'selected'; folder: string }
+  | { status: 'cancelled' }
+  | { status: 'error'; error: string }
 
 export type SessionStatus = 'loading' | 'ready' | 'error' | 'disposed'
 
@@ -90,11 +97,58 @@ export class MaterialEditorSession {
     return this.bridge.readFile(path, 'binary')
   }
 
+  getParamActionServices(): ParamActionServices {
+    const bridge = this.bridge
+    return {
+      get requestFiles() {
+        const requestFiles = bridge.requestFiles
+        return requestFiles ? requestFiles.bind(bridge) : undefined
+      },
+      readText: (path) => this.readTextFile(path),
+    }
+  }
+
   async pickMaterialFolder(): Promise<PickMaterialFolderResult> {
-    return pickMaterialFolder(
-      this.bridge.requestFiles?.bind(this.bridge),
-      (path) => this.readTextFile(path),
+    const registration = listNodeRegistrations().find((candidate) =>
+      candidate.definition.params.some(
+        (param) =>
+          param.action?.id !== undefined &&
+          candidate.paramActions?.[param.action.id] !== undefined &&
+          param.key === 'folder',
+      ),
     )
+    const param = registration?.definition.params.find(
+      (candidate) => candidate.action?.id !== undefined && candidate.key === 'folder',
+    )
+    const actionId = param?.action?.id
+    const handler =
+      actionId !== undefined ? registration?.paramActions?.[actionId] : undefined
+    if (!registration || !param || !handler) {
+      return {
+        status: 'error',
+        error:
+          'Workspace file selection is not available in this Exo shell. You can still enter the Material folder manually.',
+      }
+    }
+    const node: GraphNode = {
+      id: '',
+      type: registration.definition.type,
+      x: 0,
+      y: 0,
+      params: {},
+    }
+    const outcome = await handler({
+      node,
+      param,
+      services: this.getParamActionServices(),
+    })
+    if (outcome.status === 'cancelled') return { status: 'cancelled' }
+    if (outcome.status === 'error') return { status: 'error', error: outcome.error }
+    const folder = outcome.patch.folder
+    if (typeof folder !== 'string') {
+      return { status: 'error', error: 'The material picker did not return a folder.' }
+    }
+    return { status: 'selected', folder }
   }
 
   async ensureWorkspaceDirectory(path: string): Promise<void> {

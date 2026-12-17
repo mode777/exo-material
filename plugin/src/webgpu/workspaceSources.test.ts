@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
-  imageMimeType,
   isMaterialOutputPort,
-  joinWorkspacePath,
   normalizeMapKey,
   parseMaterialMetadataText,
   resolveMaterialOutput,
-} from './workspaceSources'
+} from '../nodes/materialMetadata'
+import { imageMimeType, joinWorkspacePath } from './workspaceSources'
 
 const REFERENCE_METADATA = JSON.stringify({
   selection: {

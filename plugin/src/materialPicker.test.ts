@@ -4,7 +4,7 @@ import {
   pickMaterialFolder,
   type MaterialFilePicker,
   type MaterialTextReader,
-} from './materialPicker'
+} from './nodes/materialPicker'
 
 const METADATA_PATH = '/PolyHaven/rock_face_03/metadata.json'
 const VALID_METADATA = JSON.stringify({

@@ -1,7 +1,8 @@
 // WebGPU remains the only backend for PBR sphere map generation. Node shaders
 // run at the project export resolution target (1k/2k/4k with the 1k fallback),
 // and only the bounded display readback leaves WebGPU.
-import { DEFAULT_MAP_RGBA } from '../graph/catalog'
+import { getNodeRegistration } from '../framework/nodeRegistry'
+import { getDefaultRgbaForChannel } from '../framework/outputNode'
 import type { MaterialProject } from '../graph/types'
 import type { SphereMapPixels } from '../sphere/types'
 import { DEFAULT_SPHERE_ORBIT, type SphereOrbit } from './pbrOrbit'
@@ -15,13 +16,8 @@ import {
 import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
 import {
   imageMimeType,
-  isMaterialOutputPort,
-  joinWorkspacePath,
-  parseMaterialMetadataText,
-  resolveMaterialOutput,
   type ImageChannel,
   type PreviewWorkspaceReader,
-  type ResolvedImageSource,
 } from './workspaceSources'
 import type { PreviewStep } from './graphPlan'
 
@@ -84,7 +80,7 @@ function defaultGpu(): GPU | null {
 }
 
 function createDefaultSphereMapPixels(map: SphereMap, size: number): Uint8ClampedArray {
-  const [r, g, b, a] = DEFAULT_MAP_RGBA[map]
+  const [r, g, b, a] = getDefaultRgbaForChannel(map)
   const pixels = new Uint8ClampedArray(size * size * 4)
   for (let index = 0; index < pixels.length; index += 4) {
     pixels[index] = r
@@ -153,7 +149,7 @@ export class SphereMapRenderer {
     })
     device.queue.writeTexture(
       { texture: this.fallbackTexture },
-      new Uint8Array([...DEFAULT_MAP_RGBA.baseColor]),
+      new Uint8Array([255, 255, 255, 255]),
       { bytesPerRow: 4, rowsPerImage: 1 },
       { width: 1, height: 1, depthOrArrayLayers: 1 },
     )
@@ -354,8 +350,14 @@ export class SphereMapRenderer {
     step: PreviewStep,
     workspace: PreviewWorkspaceReader | null,
   ): Promise<void> {
-    if (step.nodeType === 'image' || step.nodeType === 'material') {
-      const source = await this.resolveStepSource(step, workspace)
+    const registration = getNodeRegistration(step.nodeType)
+    if (registration?.source) {
+      const source = await registration.source({
+        nodeId: step.nodeId,
+        portId: step.portId,
+        params: step.params,
+        workspace,
+      })
       const sourceTexture = await this.loadSourceTexture(source.path, workspace)
       const target = this.createOutputTexture(step)
       const pipeline = await this.getSourcePipeline(source.channel)
@@ -432,47 +434,6 @@ export class SphereMapRenderer {
     const resource: TextureResource = { texture, view: texture.createView() }
     this.textures.set(`${step.nodeId}:${step.portId}`, resource)
     return resource
-  }
-
-  private async resolveStepSource(
-    step: PreviewStep,
-    workspace: PreviewWorkspaceReader | null,
-  ): Promise<ResolvedImageSource> {
-    if (step.nodeType === 'image') {
-      const path = typeof step.params.path === 'string' ? step.params.path.trim() : ''
-      if (!path) throw new Error(`Image Input node "${step.nodeId}" has an empty image path.`)
-      return { path }
-    }
-    if (step.nodeType === 'material') {
-      if (!workspace) throw new Error('Workspace reader is unavailable for Material Input nodes.')
-      const folder = typeof step.params.folder === 'string' ? step.params.folder.trim() : ''
-      if (!folder) {
-        throw new Error(`Material Input node "${step.nodeId}" has an empty material folder path.`)
-      }
-      const outputPort = step.portId
-      if (!isMaterialOutputPort(outputPort)) {
-        throw new Error(
-          `Material Input node "${step.nodeId}" has an unknown output port "${outputPort}".`,
-        )
-      }
-      const metadataPath = joinWorkspacePath(folder, 'metadata.json')
-      let text: string
-      try {
-        text = (await workspace.readText(metadataPath)).text
-      } catch (error) {
-        throw new Error(`Could not read "${metadataPath}": ${messageOf(error)}`, { cause: error })
-      }
-      const parsed = parseMaterialMetadataText(text)
-      if (!parsed.ok) {
-        throw new Error(`Material Input node "${step.nodeId}": ${parsed.error}`)
-      }
-      const resolved = resolveMaterialOutput(parsed.metadata, folder, outputPort)
-      if (!resolved.ok) {
-        throw new Error(`Material Input node "${step.nodeId}": ${resolved.error}`)
-      }
-      return resolved.source
-    }
-    throw new Error(`Node type "${step.nodeType}" is not a workspace source.`)
   }
 
   private async loadSourceTexture(

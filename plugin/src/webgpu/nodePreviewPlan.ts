@@ -1,7 +1,7 @@
-import { getNodeDefinition, getTextureOutputPorts } from '../graph/catalog'
+import { getNodeDefinition, getNodeRegistration } from '../framework/nodeRegistry'
+import { getTextureOutputPorts } from '../graph/catalog'
 import type { MaterialProject } from '../graph/types'
-import { SOURCE_NODE_TYPES, textureKey, type PreviewStep } from './graphPlan'
-import { PREVIEW_NODE_TYPES } from './shaderGen'
+import { textureKey, type PreviewStep } from './graphPlan'
 
 export const NODE_PREVIEW_SIZE = 128
 
@@ -55,7 +55,8 @@ export function buildNodePreviewPlan(
     if (!node) return { error: `Node "${visitedNodeId}" does not exist.` }
     const definition = getNodeDefinition(node.type)
     if (!definition) return { error: `Unknown node type "${node.type}".` }
-    if (!SOURCE_NODE_TYPES.has(node.type) && !PREVIEW_NODE_TYPES.has(node.type)) {
+    const registration = getNodeRegistration(node.type)
+    if (!registration || (!registration.source && !registration.shader)) {
       return {
         error: `Node "${node.id}" (${definition.label}) is not supported by the preview renderer.`,
       }
