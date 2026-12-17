@@ -1,6 +1,7 @@
 import { PROJECT_SCHEMA_VERSION } from './types'
 import type {
   ExportSettings,
+  GraphNode,
   MaterialProject,
   NodeDefinition,
   ParamValues,
@@ -37,20 +38,33 @@ export const MAP_OUTPUT_KINDS: Record<PbrMap, PortKind> = {
   height: 'gray',
 }
 
+export type RgbaColor = readonly [number, number, number, number]
+
+export const DEFAULT_MAP_RGBA: Record<PbrMap, RgbaColor> = {
+  baseColor: [255, 255, 255, 255],
+  normal: [128, 128, 255, 255],
+  roughness: [128, 128, 128, 255],
+  metalness: [0, 0, 0, 255],
+  ao: [255, 255, 255, 255],
+  height: [128, 128, 128, 255],
+}
+
 const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   resolution: '2k',
   format: 'jpg',
   jpgQuality: 0.9,
 }
 
-const PBR_MAP_OPTIONS = PBR_MAPS.map((value) => ({
-  value,
-  label: PBR_MAP_LABELS[value],
-}))
-
 const OUTPUT_PORTS: PortDefinition[] = [
   { id: 'out', label: 'Output', kind: 'gray' },
 ]
+
+const MATERIAL_OUTPUT_INPUTS: PortDefinition[] = PBR_MAPS.map((map) => ({
+  id: map,
+  label: PBR_MAP_LABELS[map],
+  kind: MAP_OUTPUT_KINDS[map],
+  ...(map === 'baseColor' ? {} : { optional: true }),
+}))
 
 export const NODE_DEFINITIONS: readonly NodeDefinition[] = [
   {
@@ -214,21 +228,13 @@ export const NODE_DEFINITIONS: readonly NodeDefinition[] = [
     params: [],
   },
   {
-    type: 'map-output',
-    label: 'Map Output',
+    type: 'material-output',
+    label: 'Material Output',
     category: 'output',
-    description: 'Marks a PBR map output for preview and export.',
-    inputs: [{ id: 'in', label: 'Input', kind: 'any' }],
+    description: 'Defines the PBR map outputs for preview and export.',
+    inputs: MATERIAL_OUTPUT_INPUTS,
     outputs: [],
-    params: [
-      {
-        key: 'map',
-        label: 'Map',
-        type: 'select',
-        defaultValue: 'baseColor',
-        options: PBR_MAP_OPTIONS,
-      },
-    ],
+    params: [],
   },
 ]
 
@@ -248,10 +254,20 @@ export function createDefaultExportSettings(): ExportSettings {
   return { ...DEFAULT_EXPORT_SETTINGS }
 }
 
+const DEFAULT_MATERIAL_OUTPUT_POSITION = { x: 320, y: 60 }
+
 export function createEmptyProject(): MaterialProject {
+  const definition = getNodeDefinition('material-output')
+  const node: GraphNode = {
+    id: 'node-1',
+    type: 'material-output',
+    x: DEFAULT_MATERIAL_OUTPUT_POSITION.x,
+    y: DEFAULT_MATERIAL_OUTPUT_POSITION.y,
+    params: definition ? defaultParams(definition) : {},
+  }
   return {
     schemaVersion: PROJECT_SCHEMA_VERSION,
-    nodes: [],
+    nodes: [node],
     connections: [],
     exportSettings: createDefaultExportSettings(),
   }

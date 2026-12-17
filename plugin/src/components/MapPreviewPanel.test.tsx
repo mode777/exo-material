@@ -40,30 +40,48 @@ function makeProject(): MaterialProject {
   return {
     schemaVersion: 1,
     nodes: [
-      { id: 'grad', type: 'gradient', x: 0, y: 0, params: { angle: 0, scale: 1 } },
-      { id: 'out1', type: 'map-output', x: 300, y: 0, params: { map: 'baseColor' } },
-      { id: 'out2', type: 'map-output', x: 300, y: 100, params: { map: 'roughness' } },
+      {
+        id: 'ramp',
+        type: 'color-ramp',
+        x: 0,
+        y: 0,
+        params: { low: '#000000', high: '#808080', midpoint: 0.5 },
+      },
+      { id: 'grad', type: 'gradient', x: 0, y: 100, params: { angle: 0, scale: 1 } },
+      { id: 'out', type: 'material-output', x: 300, y: 0, params: {} },
     ],
     connections: [
-      { id: 'c1', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'out1', portId: 'in' } },
-      { id: 'c2', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'out2', portId: 'in' } },
+      { id: 'c1', from: { nodeId: 'ramp', portId: 'out' }, to: { nodeId: 'out', portId: 'baseColor' } },
+      { id: 'c2', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'out', portId: 'roughness' } },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
   }
 }
 
 describe('MapPreviewPanel', () => {
-  it('creates a renderer and renders the first map output', async () => {
+  it('creates a renderer and renders the first connected Material Output map', async () => {
     const project = makeProject()
     render(<MapPreviewPanel project={project} workspace={workspace} />)
 
     expect(screen.getByLabelText('Selected map preview')).toBeTruthy()
-    expect(screen.getByLabelText('Preview map')).toHaveProperty('value', 'out1')
-    await waitFor(() => expect(mocks.renderProject).toHaveBeenCalledWith(project, 'out1', workspace))
+    expect(screen.getByLabelText('Preview map')).toHaveProperty('value', 'baseColor')
+    await waitFor(() => expect(mocks.renderProject).toHaveBeenCalledWith(project, 'baseColor', workspace))
     const optionValues = [...screen.getByLabelText('Preview map').querySelectorAll('option')].map(
       (option) => option.value,
     )
-    expect(optionValues).toEqual(['out1', 'out2'])
+    expect(optionValues).toEqual(['baseColor', 'roughness'])
+  })
+
+  it('does not offer unconnected map ports', async () => {
+    const project = makeProject()
+    project.connections = project.connections.filter(
+      (connection) => connection.to.portId !== 'roughness',
+    )
+    render(<MapPreviewPanel project={project} workspace={workspace} />)
+    const optionValues = [...screen.getByLabelText('Preview map').querySelectorAll('option')].map(
+      (option) => option.value,
+    )
+    expect(optionValues).toEqual(['baseColor'])
   })
 
   it('switches selected map and re-renders when the project changes', async () => {
@@ -71,16 +89,16 @@ describe('MapPreviewPanel', () => {
     const view = render(<MapPreviewPanel project={project} workspace={workspace} />)
     await waitFor(() => expect(mocks.renderProject).toHaveBeenCalledTimes(1))
 
-    fireEvent.change(screen.getByLabelText('Preview map'), { target: { value: 'out2' } })
+    fireEvent.change(screen.getByLabelText('Preview map'), { target: { value: 'roughness' } })
     await waitFor(() =>
-      expect(mocks.renderProject).toHaveBeenLastCalledWith(project, 'out2', workspace),
+      expect(mocks.renderProject).toHaveBeenLastCalledWith(project, 'roughness', workspace),
     )
 
     const updated = makeProject()
-    updated.nodes[0].params.angle = 90
+    updated.nodes[0].params.high = '#ffffff'
     view.rerender(<MapPreviewPanel project={updated} workspace={workspace} />)
     await waitFor(() =>
-      expect(mocks.renderProject).toHaveBeenLastCalledWith(updated, 'out2', workspace),
+      expect(mocks.renderProject).toHaveBeenLastCalledWith(updated, 'roughness', workspace),
     )
   })
 
@@ -101,12 +119,13 @@ describe('MapPreviewPanel', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/No fallback/)
   })
 
-  it('shows a hint when there are no map outputs', async () => {
+  it('shows a hint when no Material Output map is connected', async () => {
     const project = makeProject()
-    project.nodes = project.nodes.filter((node) => node.type !== 'map-output')
     project.connections = []
     render(<MapPreviewPanel project={project} workspace={workspace} />)
-    expect(screen.getByText('Add a Map Output node to preview a map.')).toBeTruthy()
+    expect(
+      screen.getByText('Connect a Material Output map to preview a map.'),
+    ).toBeTruthy()
     await waitFor(() => {
       expect(screen.queryByLabelText('Preview map')).toBeNull()
     })

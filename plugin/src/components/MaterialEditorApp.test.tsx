@@ -148,17 +148,17 @@ function makeProject(): MaterialProject {
       },
       {
         id: 'out',
-        type: 'map-output',
+        type: 'material-output',
         x: 300,
         y: 20,
-        params: { map: 'baseColor' },
+        params: {},
       },
     ],
     connections: [
       {
         id: 'connection-1',
         from: { nodeId: 'mat', portId: 'diffuse' },
-        to: { nodeId: 'out', portId: 'in' },
+        to: { nodeId: 'out', portId: 'baseColor' },
       },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
@@ -208,11 +208,11 @@ describe('MaterialEditorApp graph editor', () => {
   it('renders a saved graph instead of the raw JSON placeholder', async () => {
     await renderEditor(makeProject())
     expect(screen.getByText('Material Input')).toBeTruthy()
-    expect(screen.getByText('Map Output')).toBeTruthy()
+    expect(screen.getByText('Material Output')).toBeTruthy()
     expect(screen.getByText('No graph issues.')).toBeTruthy()
     expect(screen.getByLabelText('Export resolution')).toHaveProperty('value', '2k')
     expect(screen.getByLabelText('Export format')).toHaveProperty('value', 'jpg')
-    expect(screen.getByText(/mat\.diffuse → out\.in/)).toBeTruthy()
+    expect(screen.getByText(/mat\.diffuse → out\.baseColor/)).toBeTruthy()
     expect(document.querySelector('textarea')).toBeNull()
   })
 
@@ -233,20 +233,26 @@ describe('MaterialEditorApp graph editor', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add node' }))
 
     const card = await waitFor(() => {
-      const element = document.querySelector('[data-node-id="node-1"]')
+      const element = document.querySelector('[data-node-id="node-2"]')
       if (!element) throw new Error('Node card not rendered')
       return element as HTMLElement
     })
     expect(within(card).getByText('Noise')).toBeTruthy()
     expect(session.getState().dirty).toBe(true)
-    expect(projectFromSession(session).nodes[0]).toMatchObject({ type: 'noise', x: 60, y: 60 })
+    expect(projectFromSession(session).nodes[1]).toMatchObject({
+      id: 'node-2',
+      type: 'noise',
+      x: 320,
+      y: 60,
+    })
 
     const scaleInput = within(card).getByLabelText('Scale')
     fireEvent.change(scaleInput, { target: { value: '16' } })
-    expect(projectFromSession(session).nodes[0].params.scale).toBe(16)
+    expect(projectFromSession(session).nodes[1].params.scale).toBe(16)
 
     const saveContent = await bridge.emitSaveRequest()
     expect('text' in saveContent && saveContent.text).toContain('"scale": 16')
+    expect('text' in saveContent && saveContent.text).toContain('"material-output"')
     act(() => bridge.emitSaveResult({ ok: true, version: 'v2' }))
     await waitFor(() => expect(session.getState().dirty).toBe(false))
     expect(screen.queryByText('Saved')).toBeNull()
@@ -260,13 +266,45 @@ describe('MaterialEditorApp graph editor', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'mat output diffuse' }))
     expect(screen.getByText(/Connecting from mat \(diffuse\)/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'out input in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'out input baseColor' }))
 
     expect(projectFromSession(session).connections).toHaveLength(1)
     expect(screen.getByText('No graph issues.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Remove connection connection-1' }))
     expect(projectFromSession(session).connections).toEqual([])
-    expect(screen.getByText(/Required input "Input"/)).toBeTruthy()
+    expect(screen.getByText(/Required input "Base Color \/ Diffuse"/)).toBeTruthy()
+  })
+
+  it('shows a default Material Output node for a blank project', async () => {
+    const { session } = await renderEditor('')
+    expect(screen.getByText('Material Output')).toBeTruthy()
+    expect(projectFromSession(session).nodes).toHaveLength(1)
+    expect(projectFromSession(session).nodes[0].type).toBe('material-output')
+    expect(session.getState().dirty).toBe(false)
+    expect(screen.getByText(/Required input "Base Color \/ Diffuse"/)).toBeTruthy()
+  })
+
+  it('leaves a legacy saved project unchanged with an unsupported node error', async () => {
+    const legacy: MaterialProject = {
+      schemaVersion: 1,
+      nodes: [
+        { id: 'mat', type: 'material', x: 10, y: 20, params: { folder: '/rocks' } },
+        { id: 'legacy', type: 'map-output', x: 300, y: 20, params: { map: 'baseColor' } },
+      ],
+      connections: [
+        {
+          id: 'connection-1',
+          from: { nodeId: 'mat', portId: 'diffuse' },
+          to: { nodeId: 'legacy', portId: 'in' },
+        },
+      ],
+      exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+    }
+    const { session } = await renderEditor(legacy)
+    expect(projectFromSession(session)).toEqual(legacy)
+    expect(session.getState().dirty).toBe(false)
+    expect(screen.getByText('Unknown: map-output')).toBeTruthy()
+    expect(screen.getByText(/has unknown type "map-output"/)).toBeTruthy()
   })
 
   it('rejects an incompatible connection with a visible message', async () => {
@@ -535,7 +573,10 @@ describe('MaterialEditorApp graph editor', () => {
     exportMocks.create.mockReset()
     exportMocks.dispose.mockReset()
     exportMocks.exportMaterialProject.mockReset()
-    exportMocks.create.mockResolvedValue({ dispose: exportMocks.dispose })
+    exportMocks.create.mockResolvedValue({
+      renderMapPixels: vi.fn(),
+      dispose: exportMocks.dispose,
+    })
     exportMocks.exportMaterialProject.mockResolvedValue({
       ok: true,
       folder: '/materials/rock',
@@ -551,9 +592,45 @@ describe('MaterialEditorApp graph editor', () => {
           bytes: 10,
         },
         {
+          map: 'normal',
+          mapLabel: 'Normal (OpenGL)',
+          path: '/materials/rock/rock_nor_gl_2k.jpg',
+          width: 2048,
+          height: 2048,
+          format: 'jpg',
+          bytes: 11,
+        },
+        {
           map: 'roughness',
           mapLabel: 'Roughness',
           path: '/materials/rock/rock_rough_2k.jpg',
+          width: 2048,
+          height: 2048,
+          format: 'jpg',
+          bytes: 11,
+        },
+        {
+          map: 'metalness',
+          mapLabel: 'Metalness',
+          path: '/materials/rock/rock_metal_2k.jpg',
+          width: 2048,
+          height: 2048,
+          format: 'jpg',
+          bytes: 11,
+        },
+        {
+          map: 'ao',
+          mapLabel: 'AO',
+          path: '/materials/rock/rock_ao_2k.jpg',
+          width: 2048,
+          height: 2048,
+          format: 'jpg',
+          bytes: 11,
+        },
+        {
+          map: 'height',
+          mapLabel: 'Height / Displacement',
+          path: '/materials/rock/rock_disp_2k.jpg',
           width: 2048,
           height: 2048,
           format: 'jpg',
@@ -564,8 +641,18 @@ describe('MaterialEditorApp graph editor', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Export maps' }))
     expect(
-      await screen.findByText('Exported 2 maps and metadata.json to /materials/rock.'),
+      await screen.findByText('Exported 6 maps and metadata.json to /materials/rock.'),
     ).toBeTruthy()
+    expect(exportMocks.exportMaterialProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        project: expect.objectContaining({
+          nodes: expect.arrayContaining([
+            expect.objectContaining({ type: 'material-output' }),
+          ]),
+        }),
+        renderer: expect.objectContaining({ renderMapPixels: expect.any(Function) }),
+      }),
+    )
     expect(exportMocks.dispose).toHaveBeenCalledTimes(1)
     expect(session.getState().dirty).toBe(false)
     expect(session.getState().content).toBe(initialContent)

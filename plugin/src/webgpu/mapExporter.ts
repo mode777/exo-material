@@ -1,4 +1,5 @@
 import type { MapPixelRenderResult } from '../export/exportMaterial'
+import { DEFAULT_MAP_RGBA, type PbrMap } from '../graph/catalog'
 import type { MaterialProject } from '../graph/types'
 import { buildPreviewPlan, type PreviewPlan, type PreviewStep } from './graphPlan'
 import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
@@ -30,6 +31,21 @@ function messageOf(error: unknown): string {
 function defaultGpu(): GPU | null {
   if (typeof navigator === 'undefined') return null
   return (navigator as Navigator & { gpu?: GPU }).gpu ?? null
+}
+
+export function createDefaultMapPixels(
+  map: PbrMap,
+  resolution: number,
+): Uint8ClampedArray {
+  const [r, g, b, a] = DEFAULT_MAP_RGBA[map]
+  const pixels = new Uint8ClampedArray(resolution * resolution * 4)
+  for (let index = 0; index < pixels.length; index += 4) {
+    pixels[index] = r
+    pixels[index + 1] = g
+    pixels[index + 2] = b
+    pixels[index + 3] = a
+  }
+  return pixels
 }
 
 export function packAlignedRows(
@@ -118,12 +134,12 @@ export class WebGpuExportRenderer {
 
   renderMapPixels(
     project: MaterialProject,
-    outputNodeId: string,
+    map: PbrMap,
     resolution: number,
     workspace: PreviewWorkspaceReader | null = null,
   ): Promise<MapPixelRenderResult> {
     const run = this.queue.then(() =>
-      this.doRender(project, outputNodeId, resolution, workspace),
+      this.doRender(project, map, resolution, workspace),
     )
     this.queue = run.catch(() => undefined)
     return run
@@ -149,13 +165,21 @@ export class WebGpuExportRenderer {
 
   private async doRender(
     project: MaterialProject,
-    outputNodeId: string,
+    map: PbrMap,
     resolution: number,
     workspace: PreviewWorkspaceReader | null,
   ): Promise<MapPixelRenderResult> {
     if (this.disposed) return { ok: false, error: 'Export renderer was disposed.' }
-    const planResult = buildPreviewPlan(project, outputNodeId, resolution)
+    const planResult = buildPreviewPlan(project, map, resolution)
     if (!planResult.ok) return { ok: false, error: planResult.error }
+    if (!planResult.plan.outputTextureKey) {
+      return {
+        ok: true,
+        width: resolution,
+        height: resolution,
+        pixels: createDefaultMapPixels(map, resolution),
+      }
+    }
     try {
       const pixels = await this.renderPlan(planResult.plan, workspace)
       return { ok: true, width: resolution, height: resolution, pixels }
@@ -174,7 +198,9 @@ export class WebGpuExportRenderer {
     for (const step of plan.steps) {
       await this.renderStep(encoder, step, workspace)
     }
-    const output = this.textures.get(plan.outputTextureKey)
+    const output = plan.outputTextureKey
+      ? this.textures.get(plan.outputTextureKey)
+      : undefined
     if (!output) throw new Error('Export output texture was not produced.')
 
     const alignedBytesPerRow = Math.ceil((size * 4) / 256) * 256

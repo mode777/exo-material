@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  DEFAULT_MAP_RGBA,
   NODE_DEFINITIONS,
   PBR_MAPS,
   createEmptyProject,
@@ -25,7 +26,7 @@ describe('node catalog', () => {
       'math',
       'channel-split',
       'channel-merge',
-      'map-output',
+      'material-output',
     ]) {
       expect(types).toContain(required)
     }
@@ -62,7 +63,7 @@ describe('node catalog', () => {
     }
   })
 
-  it('defines typed ports for Material Input and map outputs', () => {
+  it('defines typed ports for Material Input and Material Output', () => {
     const material = getNodeDefinition('material')
     expect(material).toBeDefined()
     expect(findPort(material!, 'output', 'diffuse')?.kind).toBe('color')
@@ -71,25 +72,59 @@ describe('node catalog', () => {
       expect(findPort(material!, 'output', portId)?.kind).toBe('gray')
     }
 
-    const mapOutput = getNodeDefinition('map-output')
-    expect(mapOutput).toBeDefined()
-    expect(findPort(mapOutput!, 'input', 'in')?.kind).toBe('any')
-    const mapParam = mapOutput!.params.find((param) => param.key === 'map')
-    expect(mapParam?.type).toBe('select')
-    if (mapParam?.type === 'select') {
-      expect(mapParam.options.map((option) => option.value)).toEqual([...PBR_MAPS])
+    const materialOutput = getNodeDefinition('material-output')
+    expect(materialOutput).toBeDefined()
+    expect(materialOutput).toMatchObject({
+      type: 'material-output',
+      label: 'Material Output',
+      category: 'output',
+      outputs: [],
+      params: [],
+    })
+    expect(materialOutput!.inputs.map((port) => port.id)).toEqual([...PBR_MAPS])
+    for (const map of PBR_MAPS) {
+      const port = findPort(materialOutput!, 'input', map)
+      expect(port?.kind).toBe(expectedOutputKind(map))
+      expect(port?.label).toBeTruthy()
+      if (map === 'baseColor') {
+        expect(port?.optional).toBeFalsy()
+      } else {
+        expect(port?.optional).toBe(true)
+      }
     }
     expect(expectedOutputKind('baseColor')).toBe('color')
     expect(expectedOutputKind('normal')).toBe('normal')
     expect(expectedOutputKind('height')).toBe('gray')
   })
 
-  it('creates an empty project with default export settings', () => {
-    expect(createEmptyProject()).toEqual({
+  it('removes the legacy Map Output node from the catalog', () => {
+    expect(getNodeDefinition('map-output')).toBeUndefined()
+    expect(NODE_DEFINITIONS.map((definition) => definition.type)).not.toContain('map-output')
+    const outputNodes = NODE_DEFINITIONS.filter((definition) => definition.category === 'output')
+    expect(outputNodes.map((definition) => definition.type)).toEqual(['material-output'])
+  })
+
+  it('provides shared default RGBA map constants', () => {
+    expect(DEFAULT_MAP_RGBA.normal).toEqual([128, 128, 255, 255])
+    expect(DEFAULT_MAP_RGBA.roughness).toEqual([128, 128, 128, 255])
+    expect(DEFAULT_MAP_RGBA.metalness).toEqual([0, 0, 0, 255])
+    expect(DEFAULT_MAP_RGBA.ao).toEqual([255, 255, 255, 255])
+    expect(DEFAULT_MAP_RGBA.height).toEqual([128, 128, 128, 255])
+  })
+
+  it('creates a new project with default export settings and a Material Output node', () => {
+    const project = createEmptyProject()
+    expect(project).toMatchObject({
       schemaVersion: 1,
-      nodes: [],
       connections: [],
       exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
     })
+    expect(project.nodes).toHaveLength(1)
+    expect(project.nodes[0]).toMatchObject({
+      type: 'material-output',
+      params: {},
+    })
+    expect(Number.isFinite(project.nodes[0].x)).toBe(true)
+    expect(Number.isFinite(project.nodes[0].y)).toBe(true)
   })
 })

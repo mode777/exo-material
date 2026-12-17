@@ -44,22 +44,21 @@ function expectPlan(result: ReturnType<typeof buildPreviewPlan>): PreviewPlan {
 }
 
 describe('buildPreviewPlan', () => {
-  it('orders procedural steps for the selected map output', () => {
+  it('orders procedural steps for the selected map key', () => {
     const graph = project(
       [
         node('noise', 'noise', { scale: 12 }),
         node('ramp', 'color-ramp', { low: '#000000', high: '#ffffff' }),
-        node('out', 'map-output', { map: 'baseColor' }),
+        node('out', 'material-output'),
         node('unused', 'checker'),
       ],
       [
         connect('c1', 'noise', 'out', 'ramp', 'in'),
-        connect('c2', 'ramp', 'out', 'out', 'in'),
+        connect('c2', 'ramp', 'out', 'out', 'baseColor'),
       ],
     )
-    const plan = expectPlan(buildPreviewPlan(graph, 'out'))
+    const plan = expectPlan(buildPreviewPlan(graph, 'baseColor'))
     expect(plan).toMatchObject({
-      outputNodeId: 'out',
       map: 'baseColor',
       outputTextureKey: 'ramp:out',
       resolution: PREVIEW_SIZE,
@@ -80,7 +79,7 @@ describe('buildPreviewPlan', () => {
         node('ramp', 'color-ramp'),
         node('split', 'channel-split'),
         node('merge', 'channel-merge'),
-        node('out', 'map-output', { map: 'baseColor' }),
+        node('out', 'material-output'),
       ],
       [
         connect('c1', 'grad', 'out', 'ramp', 'in'),
@@ -88,10 +87,10 @@ describe('buildPreviewPlan', () => {
         connect('c3', 'split', 'r', 'merge', 'r'),
         connect('c4', 'split', 'g', 'merge', 'g'),
         connect('c5', 'split', 'b', 'merge', 'b'),
-        connect('c6', 'merge', 'out', 'out', 'in'),
+        connect('c6', 'merge', 'out', 'out', 'baseColor'),
       ],
     )
-    const plan = expectPlan(buildPreviewPlan(graph, 'out'))
+    const plan = expectPlan(buildPreviewPlan(graph, 'baseColor'))
     const keys = plan.steps.map((step) => `${step.nodeType}:${step.portId}`)
     expect(keys).toContain('channel-split:r')
     expect(keys).toContain('channel-split:g')
@@ -109,34 +108,39 @@ describe('buildPreviewPlan', () => {
   it('supplies a null fallback for an unconnected optional math input', () => {
     const graph = project(
       [
+        node('mat', 'material'),
         node('grad', 'gradient'),
         node('math', 'math'),
-        node('out', 'map-output', { map: 'roughness' }),
+        node('out', 'material-output'),
       ],
       [
-        connect('c1', 'grad', 'out', 'math', 'a'),
-        connect('c2', 'math', 'out', 'out', 'in'),
+        connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'grad', 'out', 'math', 'a'),
+        connect('c3', 'math', 'out', 'out', 'roughness'),
       ],
     )
-    const plan = expectPlan(buildPreviewPlan(graph, 'out'))
+    const plan = expectPlan(buildPreviewPlan(graph, 'roughness'))
     const mathStep = plan.steps.find((step) => step.nodeType === 'math')
     expect(mathStep?.inputs).toEqual({ a: 'grad:out', b: null })
   })
 
-  it('selects maps independently for multiple map outputs', () => {
+  it('selects maps independently on one Material Output node', () => {
     const graph = project(
       [
+        node('mat', 'material'),
         node('grad', 'gradient'),
         node('noise', 'noise'),
-        node('rough', 'map-output', { map: 'roughness' }),
-        node('height', 'map-output', { map: 'height' }),
+        node('out', 'material-output'),
       ],
       [
-        connect('c1', 'grad', 'out', 'rough', 'in'),
-        connect('c2', 'noise', 'out', 'height', 'in'),
+        connect('c0', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c1', 'grad', 'out', 'out', 'roughness'),
+        connect('c2', 'noise', 'out', 'out', 'height'),
       ],
     )
-    const rough = expectPlan(buildPreviewPlan(graph, 'rough'))
+    const base = expectPlan(buildPreviewPlan(graph, 'baseColor'))
+    expect(base.steps.map((step) => step.nodeId)).toEqual(['mat'])
+    const rough = expectPlan(buildPreviewPlan(graph, 'roughness'))
     expect(rough.steps.map((step) => step.nodeId)).toEqual(['grad'])
     expect(rough.steps[0].portId).toBe('out')
     const height = expectPlan(buildPreviewPlan(graph, 'height'))
@@ -144,76 +148,81 @@ describe('buildPreviewPlan', () => {
     expect(height.outputTextureKey).toBe('noise:out')
   })
 
-  it('lists preview map output options', () => {
+  it('lists connected Material Output maps in PBR order', () => {
     const graph = project(
       [
-        node('out1', 'map-output', { map: 'baseColor' }),
-        node('out2', 'map-output', { map: 'normal' }),
+        node('mat', 'material'),
+        node('out', 'material-output'),
         node('noise', 'noise'),
       ],
-      [],
+      [
+        connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'noise', 'out', 'out', 'roughness'),
+        connect('c3', 'mat', 'normal', 'out', 'normal'),
+      ],
     )
     expect(getPreviewMapOutputs(graph)).toEqual([
-      { nodeId: 'out1', map: 'baseColor', label: 'Base Color / Diffuse (out1)' },
-      { nodeId: 'out2', map: 'normal', label: 'Normal (OpenGL) (out2)' },
+      { map: 'baseColor', label: 'Base Color / Diffuse' },
+      { map: 'normal', label: 'Normal (OpenGL)' },
+      { map: 'roughness', label: 'Roughness' },
     ])
   })
 
-  it('reports validation errors before planning', () => {
-    const invalid = project([node('out', 'map-output', { map: 'baseColor' })], [])
-    const result = buildPreviewPlan(invalid, 'out')
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.error).toMatch(/^Graph validation failed:/)
+  it('builds default-only plans for unconnected optional maps', () => {
+    const graph = project(
+      [node('mat', 'material'), node('out', 'material-output')],
+      [connect('c1', 'mat', 'diffuse', 'out', 'baseColor')],
+    )
+    const plan = expectPlan(buildPreviewPlan(graph, 'height'))
+    expect(plan).toEqual({
+      map: 'height',
+      outputTextureKey: null,
+      resolution: PREVIEW_SIZE,
+      steps: [],
+    })
+    expect(getPreviewMapOutputs(graph)).toEqual([
+      { map: 'baseColor', label: 'Base Color / Diffuse' },
+    ])
   })
 
-  it('reports missing or non-map output nodes', () => {
+  it('accepts mixed procedural, material and image source steps', () => {
     const graph = project(
       [
-        node('grad', 'gradient'),
-        node('ramp', 'color-ramp'),
-        node('out', 'map-output', { map: 'baseColor' }),
-      ],
-      [
-        connect('c1', 'grad', 'out', 'ramp', 'in'),
-        connect('c2', 'ramp', 'out', 'out', 'in'),
-      ],
-    )
-    const missing = buildPreviewPlan(graph, 'nope')
-    expect(missing.ok).toBe(false)
-    if (!missing.ok) expect(missing.error).toContain('was not found')
-
-    const wrong = buildPreviewPlan(graph, 'grad')
-    expect(wrong.ok).toBe(false)
-    if (!wrong.ok) expect(wrong.error).toContain('is not a Map Output node')
-  })
-
-  it('accepts image and material source steps', () => {
-    const materialGraph = project(
-      [
         node('mat', 'material', { folder: '/PolyHaven/rock_face_03' }),
-        node('out', 'map-output', { map: 'baseColor' }),
+        node('noise', 'noise'),
+        node('out', 'material-output'),
       ],
-      [connect('c1', 'mat', 'diffuse', 'out', 'in')],
+      [
+        connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'mat', 'normal', 'out', 'normal'),
+        connect('c3', 'noise', 'out', 'out', 'roughness'),
+      ],
     )
-    const material = expectPlan(buildPreviewPlan(materialGraph, 'out'))
-    expect(material.steps).toHaveLength(1)
-    expect(material.steps[0]).toMatchObject({
+    const base = expectPlan(buildPreviewPlan(graph, 'baseColor'))
+    expect(base.steps).toHaveLength(1)
+    expect(base.steps[0]).toMatchObject({
       nodeId: 'mat',
       nodeType: 'material',
       portId: 'diffuse',
       inputs: {},
       params: { folder: '/PolyHaven/rock_face_03' },
     })
-    expect(material.outputTextureKey).toBe('mat:diffuse')
+    expect(base.outputTextureKey).toBe('mat:diffuse')
+
+    const normal = expectPlan(buildPreviewPlan(graph, 'normal'))
+    expect(normal.outputTextureKey).toBe('mat:normal')
+
+    const roughness = expectPlan(buildPreviewPlan(graph, 'roughness'))
+    expect(roughness.outputTextureKey).toBe('noise:out')
 
     const imageGraph = project(
       [
         node('img', 'image', { path: '/textures/rock.png' }),
-        node('out', 'map-output', { map: 'baseColor' }),
+        node('out', 'material-output'),
       ],
-      [connect('c1', 'img', 'out', 'out', 'in')],
+      [connect('c1', 'img', 'out', 'out', 'baseColor')],
     )
-    const image = expectPlan(buildPreviewPlan(imageGraph, 'out'))
+    const image = expectPlan(buildPreviewPlan(imageGraph, 'baseColor'))
     expect(image.steps).toHaveLength(1)
     expect(image.steps[0]).toMatchObject({
       nodeId: 'img',
@@ -223,5 +232,12 @@ describe('buildPreviewPlan', () => {
       params: { path: '/textures/rock.png' },
     })
     expect(image.outputTextureKey).toBe('img:out')
+  })
+
+  it('reports validation failures before planning', () => {
+    const invalid = project([node('out', 'material-output')], [])
+    const result = buildPreviewPlan(invalid, 'baseColor')
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toMatch(/^Graph validation failed:/)
   })
 })

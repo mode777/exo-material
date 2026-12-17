@@ -26,17 +26,17 @@ function validProject(): MaterialProject {
       },
       {
         id: 'out',
-        type: 'map-output',
+        type: 'material-output',
         x: 300,
         y: 20,
-        params: { ...defaultParams(getNodeDefinition('map-output')!), map: 'baseColor' },
+        params: defaultParams(getNodeDefinition('material-output')!),
       },
     ],
     connections: [
       {
         id: 'c1',
         from: { nodeId: 'mat', portId: 'diffuse' },
-        to: { nodeId: 'out', portId: 'in' },
+        to: { nodeId: 'out', portId: 'baseColor' },
       },
     ],
     exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
@@ -44,9 +44,26 @@ function validProject(): MaterialProject {
 }
 
 describe('project parse and serialize', () => {
-  it('treats empty text as a new empty project with default export settings', () => {
+  it('treats empty text as a new project with a default Material Output node', () => {
     const result = parseProjectText('   \n')
     expect(result).toEqual({ ok: true, project: createEmptyProject() })
+    if (!result.ok) return
+    expect(result.project.nodes).toHaveLength(1)
+    expect(result.project.nodes[0].type).toBe('material-output')
+  })
+
+  it('leaves existing saved projects without a Material Output node unchanged', () => {
+    const saved = {
+      schemaVersion: 1,
+      nodes: [{ id: 'n1', type: 'noise', x: 12, y: 34, params: { scale: 16 } }],
+      connections: [],
+      exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+    }
+    const result = parseProjectText(JSON.stringify(saved))
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.project.nodes).toHaveLength(1)
+    expect(result.project.nodes[0].type).toBe('noise')
   })
 
   it('parses valid JSON and fills missing catalog defaults', () => {
@@ -118,7 +135,8 @@ describe('project parse and serialize', () => {
 
 describe('project mutations', () => {
   it('adds unique nodes with defaults, positions and default spacing', () => {
-    const first = addNode(createEmptyProject(), 'noise')
+    const base = removeNode(createEmptyProject(), 'node-1')
+    const first = addNode(base, 'noise')
     expect(first.nodes[0]).toMatchObject({
       id: 'node-1',
       type: 'noise',
@@ -142,17 +160,17 @@ describe('project mutations', () => {
     const moved = moveNode(source, 'mat', 99, 88)
     expect(moved.nodes[0]).toMatchObject({ x: 99, y: 88 })
     expect(source.nodes[0]).toMatchObject({ x: 10, y: 20 })
-    const updated = updateNodeParams(moved, 'out', { map: 'normal' })
-    expect(updated.nodes[1].params.map).toBe('normal')
-    expect(moved.nodes[1].params.map).toBe('baseColor')
+    const updated = updateNodeParams(moved, 'mat', { folder: '/new-rocks' })
+    expect(updated.nodes[0].params.folder).toBe('/new-rocks')
+    expect(moved.nodes[0].params.folder).toBe('/rocks')
   })
 
   it('adds valid connections, rejects invalid ones and removes connections', () => {
-    const empty = addNode(addNode(createEmptyProject(), 'material'), 'map-output')
+    const graph = addNode(createEmptyProject(), 'material')
     const result = addConnection(
-      empty,
-      { nodeId: 'node-1', portId: 'diffuse' },
-      { nodeId: 'node-2', portId: 'in' },
+      graph,
+      { nodeId: 'node-2', portId: 'diffuse' },
+      { nodeId: 'node-1', portId: 'baseColor' },
     )
     expect(result.ok).toBe(true)
     if (!result.ok) return
@@ -161,8 +179,8 @@ describe('project mutations', () => {
 
     const rejected = addConnection(
       result.project,
-      { nodeId: 'node-1', portId: 'diffuse' },
-      { nodeId: 'node-2', portId: 'in' },
+      { nodeId: 'node-2', portId: 'diffuse' },
+      { nodeId: 'node-1', portId: 'baseColor' },
     )
     expect(rejected).toEqual({ ok: false, error: 'Connection already exists.' })
 
@@ -171,7 +189,8 @@ describe('project mutations', () => {
   })
 
   it('rejects incompatible port kinds and cycles', () => {
-    const empty = addNode(addNode(addNode(createEmptyProject(), 'blur'), 'blur'), 'noise')
+    const base = removeNode(createEmptyProject(), 'node-1')
+    const empty = addNode(addNode(addNode(base, 'blur'), 'blur'), 'noise')
     const wrongKind = addConnection(
       empty,
       { nodeId: 'node-3', portId: 'out' },

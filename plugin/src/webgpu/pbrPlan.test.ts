@@ -39,18 +39,17 @@ function expectPlan(result: ReturnType<typeof buildSpherePlan>): SpherePlan {
 }
 
 describe('buildSpherePlan', () => {
-  it('merges configured PBR map plans and deduplicates shared steps', () => {
+  it('merges connected Material Output PBR map plans and deduplicates shared steps', () => {
     const graph = project(
       [
         node('grad', 'gradient'),
         node('ramp', 'color-ramp'),
-        node('base', 'map-output', { map: 'baseColor' }),
-        node('rough', 'map-output', { map: 'roughness' }),
+        node('out', 'material-output'),
       ],
       [
         connect('c1', 'grad', 'out', 'ramp', 'in'),
-        connect('c2', 'ramp', 'out', 'base', 'in'),
-        connect('c3', 'grad', 'out', 'rough', 'in'),
+        connect('c2', 'ramp', 'out', 'out', 'baseColor'),
+        connect('c3', 'grad', 'out', 'out', 'roughness'),
       ],
     )
     const plan = expectPlan(buildSpherePlan(graph))
@@ -64,52 +63,54 @@ describe('buildSpherePlan', () => {
     ])
   })
 
-  it('ignores height-only additional outputs but requires a sphere-shading map', () => {
+  it('omits unconnected optional maps so the renderer uses defaults', () => {
     const graph = project(
-      [
-        node('grad', 'gradient'),
-        node('base', 'map-output', { map: 'baseColor' }),
-        node('height', 'map-output', { map: 'height' }),
-      ],
-      [
-        connect('c1', 'grad', 'out', 'height', 'in'),
-      ],
+      [node('mat', 'material'), node('out', 'material-output')],
+      [connect('c1', 'mat', 'diffuse', 'out', 'baseColor')],
     )
-    // BaseColor receives gradient directly, which is type-incompatible and should fail validation.
-    const invalid = buildSpherePlan(graph)
-    expect(invalid.ok).toBe(false)
-
-    const heightOnly = project(
-      [
-        node('grad', 'gradient'),
-        node('height', 'map-output', { map: 'height' }),
-      ],
-      [connect('c1', 'grad', 'out', 'height', 'in')],
-    )
-    const result = buildSpherePlan(heightOnly)
-    expect(result.ok).toBe(false)
-    if (!result.ok) expect(result.error).toMatch(/requires at least one Base Color/)
+    const plan = expectPlan(buildSpherePlan(graph))
+    expect(plan.maps).toEqual({ baseColor: 'mat:diffuse' })
+    expect(plan.steps.map((step) => `${step.nodeType}:${step.nodeId}`)).toEqual([
+      'material:mat',
+    ])
   })
 
-  it('reports invalid graphs and missing map outputs', () => {
+  it('rejects graphs without a connected Base Color or with incompatible map types', () => {
+    const incompatibleBase = project(
+      [node('grad', 'gradient'), node('out', 'material-output')],
+      [connect('c1', 'grad', 'out', 'out', 'baseColor')],
+    )
+    const invalid = buildSpherePlan(incompatibleBase)
+    expect(invalid.ok).toBe(false)
+    if (!invalid.ok) expect(invalid.error).toMatch(/^Graph validation failed:/)
+
+    const heightOnly = project(
+      [node('grad', 'gradient'), node('out', 'material-output')],
+      [connect('c1', 'grad', 'out', 'out', 'height')],
+    )
+    const missingBase = buildSpherePlan(heightOnly)
+    expect(missingBase.ok).toBe(false)
+    if (!missingBase.ok) expect(missingBase.error).toMatch(/^Graph validation failed:/)
+  })
+
+  it('reports invalid graphs before planning', () => {
     const empty = buildSpherePlan(project([], []))
     expect(empty.ok).toBe(false)
     if (!empty.ok) expect(empty.error).toMatch(/^Graph validation failed:/)
   })
 
-  it('subtracts height from sphere maps in plan entries', () => {
+  it('excludes height from sphere maps while keeping its steps out', () => {
     const graph = project(
       [
         node('grad', 'gradient'),
         node('ramp', 'color-ramp'),
         node('noise', 'noise'),
-        node('base', 'map-output', { map: 'baseColor' }),
-        node('height', 'map-output', { map: 'height' }),
+        node('out', 'material-output'),
       ],
       [
         connect('c1', 'grad', 'out', 'ramp', 'in'),
-        connect('c2', 'ramp', 'out', 'base', 'in'),
-        connect('c3', 'noise', 'out', 'height', 'in'),
+        connect('c2', 'ramp', 'out', 'out', 'baseColor'),
+        connect('c3', 'noise', 'out', 'out', 'height'),
       ],
     )
     const plan = expectPlan(buildSpherePlan(graph))
