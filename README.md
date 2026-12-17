@@ -46,6 +46,7 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 - Factory PRs use `Refs #N` and never auto-close issues. Issues stay open through implementation, archive, and `factory:done`; the maintainer closes them explicitly.
 - Every blocked issue/PR comment includes a **Needs human action** section with the exact next step. When approval is required (Spec, Implementation, or Archive PR), the factory posts a clear approval/merge checklist with the PR link and `factory/gate` requirement.
 - If an issue is `factory:blocked` or `factory:review`, comment `/factory build` on the issue or its implementation PR to retry the existing branch: the factory syncs `main`, automatically resolves merge conflicts, and re-runs checks and verification.
+- If archiving is blocked (`factory:blocked` or `factory:archive`), comment `/factory archive` on the issue. The factory retries archiving, attempts an automatic repair of the active OpenSpec change when deterministic validation fails, and opens or updates the Archive PR.
 - When `main` advances, the `Factory / Sync Conflicts` workflow detects open conflicting implementation PRs and automatically starts a Builder retry; it comments on the PR with the outcome or a clear `/factory build` fallback.
 - Open a **Factory feature request** or **Factory bug report** issue, then apply the `factory:intake` label to start the Clarifier. Use `/factory clarify`, `/factory ready`, `/factory build`, and `/factory review` as described in the factory README.
 
