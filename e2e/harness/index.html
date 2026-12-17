@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Exo Material E2E Harness</title>
+    <style>
+      html,
+      body,
+      #frames {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        overflow: hidden;
+        background: #111;
+      }
+      #frames {
+        display: flex;
+      }
+      iframe {
+        flex: 1 1 0;
+        min-width: 0;
+        height: 100%;
+        border: 0;
+        background: #fff;
+      }
+      iframe[data-frame-kind='panel'] {
+        flex: 0 0 420px;
+        width: 420px;
+      }
+      iframe[hidden] {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="frames"></div>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>
