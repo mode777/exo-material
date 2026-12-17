@@ -331,7 +331,7 @@ jobs:
             echo "Review and approve the Archive PR, then merge it to finalize the issue:"
             echo "- PR: https://github.com/${GITHUB_REPOSITORY}/pull/${pr_number}"
             echo "- Required check: \`factory/gate\`"
-            echo "- Merging moves the issue to \`factory:done\`, posts the completion summary, and leaves the issue open for the maintainer to close explicitly."
+            echo "- Merging moves the issue to \`factory:done\`, posts the completion summary, and closes the issue."
             echo
             if [ -s "$RUNNER_TEMP/validation.md" ]; then
               cat "$RUNNER_TEMP/validation.md"
@@ -405,7 +405,7 @@ jobs:
             echo "1. Comment \`/factory archive\` on this issue to retry archiving. The factory will attempt an automatic repair of the active OpenSpec change and rerun validation/archiving."
             echo "2. If the failure still needs manual work, review the archive output above, fix the active change under \`openspec/changes/${CHANGE_ID}/\`, and re-run the archive workflow with the merged implementation PR number:"
             echo "   \`gh workflow run \"Factory / Archive\" --repo ${GITHUB_REPOSITORY} --ref main -f impl_pr=${IMPL_PR}\`"
-            echo "3. The issue remains open for the maintainer to close explicitly after \`factory:done\`."
+            echo "3. The issue remains open while blocked and closes automatically once archiving succeeds and the Archive PR merges."
           } > "$RUNNER_TEMP/failure.md"
           python3 scripts/factory/post_comment.py \
             --issue "$ISSUE_NUMBER" \
