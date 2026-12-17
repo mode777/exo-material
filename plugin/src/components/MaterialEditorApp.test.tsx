@@ -164,6 +164,54 @@ function projectFromSession(session: MaterialEditorSession): MaterialProject {
   return parsed.project
 }
 
+function readViewport(): { x: number; y: number; zoom: number } {
+  const world = document.querySelector('.graph-world') as HTMLElement | null
+  if (!world) throw new Error('Graph world is not rendered')
+  const match = /translate\(([^)]+)\)\s*scale\(([^)]+)\)/.exec(world.style.transform)
+  if (!match) throw new Error(`Unexpected transform: ${world.style.transform}`)
+  const parts = match[1]
+    .split(/[,\s]+/)
+    .filter(Boolean)
+    .map((part) => Number.parseFloat(part))
+  return {
+    x: parts[0] ?? 0,
+    y: parts[1] ?? 0,
+    zoom: Number.parseFloat(match[2]),
+  }
+}
+
+function mockCanvasRect(
+  canvas: HTMLElement,
+  rect: { left?: number; top?: number; width?: number; height?: number } = {},
+) {
+  const left = rect.left ?? 0
+  const top = rect.top ?? 0
+  const width = rect.width ?? 400
+  const height = rect.height ?? 300
+  return vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+    left,
+    top,
+    right: left + width,
+    bottom: top + height,
+    width,
+    height,
+    x: left,
+    y: top,
+    toJSON: () => ({}),
+  })
+}
+
+function dragMouse(
+  target: Element,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  button = 0,
+) {
+  fireEvent.mouseDown(target, { button, clientX: from.x, clientY: from.y })
+  fireEvent.mouseMove(window, { clientX: to.x, clientY: to.y })
+  fireEvent.mouseUp(window, { clientX: to.x, clientY: to.y })
+}
+
 const METADATA_PATH = '/PolyHaven/rock_face_03/metadata.json'
 const VALID_METADATA = JSON.stringify({
   selection: {
@@ -1354,6 +1402,307 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(session.getState().content).toBe(before)
     expect(session.getState().dirty).toBe(false)
     expect(projectFromSession(session).connections).toHaveLength(1)
+  })
+})
+
+describe('MaterialEditorApp canvas viewport', () => {
+  it('renders node cards and wires inside the transformed graph world while the toolbar stays outside', async () => {
+    await renderEditor(makeProject())
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    const world = document.querySelector('.graph-world') as HTMLElement
+    const toolbar = document.querySelector('.graph-toolbar') as HTMLElement
+
+    expect(world.parentElement).toBe(canvas)
+    expect(world.querySelector('svg.graph-wires')).toBeTruthy()
+    expect(world.querySelectorAll('.node-card')).toHaveLength(2)
+    expect(world.querySelector('[data-node-id="mat"]')).toBeTruthy()
+    expect(toolbar.contains(world)).toBe(false)
+    expect(canvas.contains(toolbar)).toBe(false)
+    expect(toolbar.contains(screen.getByRole('button', { name: 'Pan tool' }))).toBe(true)
+    expect(readViewport()).toEqual({ x: 0, y: 0, zoom: 1 })
+  })
+
+  it('keeps viewport transforms ephemeral and leaves session content and dirty state unchanged', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pan tool' }))
+    dragMouse(canvas, { x: 10, y: 20 }, { x: 60, y: 50 })
+    expect(readViewport()).toEqual({ x: 50, y: 30, zoom: 1 })
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(readViewport().zoom).toBeCloseTo(1.25)
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset view' }))
+    expect(readViewport()).toEqual({ x: 0, y: 0, zoom: 1 })
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('provides accessible canvas toolbar controls with pressed, disabled, and reset behavior', async () => {
+    await renderEditor(makeProject())
+    const panTool = screen.getByRole('button', { name: 'Pan tool' }) as HTMLButtonElement
+    const zoomTool = screen.getByRole('button', { name: 'Zoom tool' }) as HTMLButtonElement
+    const zoomIn = screen.getByRole('button', { name: 'Zoom in' }) as HTMLButtonElement
+    const zoomOut = screen.getByRole('button', { name: 'Zoom out' }) as HTMLButtonElement
+    const reset = screen.getByRole('button', { name: 'Reset view' }) as HTMLButtonElement
+
+    for (const button of [panTool, zoomTool, zoomIn, zoomOut, reset]) {
+      expect(button.type).toBe('button')
+    }
+    expect(panTool.getAttribute('aria-pressed')).toBe('false')
+    expect(zoomTool.getAttribute('aria-pressed')).toBe('false')
+    expect(zoomIn.disabled).toBe(false)
+    expect(zoomOut.disabled).toBe(false)
+
+    fireEvent.click(panTool)
+    expect(panTool.getAttribute('aria-pressed')).toBe('true')
+    expect(zoomTool.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(zoomTool)
+    expect(panTool.getAttribute('aria-pressed')).toBe('false')
+    expect(zoomTool.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(zoomTool)
+    expect(zoomTool.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(panTool)
+    expect(panTool.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(panTool)
+    expect(panTool.getAttribute('aria-pressed')).toBe('false')
+
+    for (let index = 0; index < 20 && !zoomIn.disabled; index += 1) {
+      fireEvent.click(zoomIn)
+    }
+    expect(zoomIn.disabled).toBe(true)
+    expect(zoomOut.disabled).toBe(false)
+    expect(readViewport().zoom).toBe(4)
+
+    fireEvent.click(reset)
+    expect(readViewport()).toEqual({ x: 0, y: 0, zoom: 1 })
+    expect(zoomIn.disabled).toBe(false)
+    expect(zoomOut.disabled).toBe(false)
+
+    for (let index = 0; index < 20 && !zoomOut.disabled; index += 1) {
+      fireEvent.click(zoomOut)
+    }
+    expect(zoomOut.disabled).toBe(true)
+    expect(zoomIn.disabled).toBe(false)
+    expect(readViewport().zoom).toBe(0.25)
+  })
+
+  it('steps toolbar zoom around the viewport center', async () => {
+    await renderEditor(makeProject())
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    mockCanvasRect(canvas, { left: 0, top: 0, width: 400, height: 400 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    const zoomed = readViewport()
+    expect(zoomed.zoom).toBeCloseTo(1.25)
+    expect(zoomed.x).toBeCloseTo(-50)
+    expect(zoomed.y).toBeCloseTo(-50)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
+    const reset = readViewport()
+    expect(reset.zoom).toBeCloseTo(1)
+    expect(reset.x).toBeCloseTo(0)
+    expect(reset.y).toBeCloseTo(0)
+  })
+
+  it('zooms around the click point with the Zoom tool and zooms out with Shift', async () => {
+    await renderEditor(makeProject())
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    mockCanvasRect(canvas, { left: 0, top: 0, width: 500, height: 400 })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom tool' }))
+    fireEvent.click(canvas, { clientX: 200, clientY: 100 })
+    let view = readViewport()
+    expect(view.zoom).toBeCloseTo(1.25)
+    expect(view.x).toBeCloseTo(-50)
+    expect(view.y).toBeCloseTo(-25)
+
+    fireEvent.click(canvas, { clientX: 200, clientY: 100, shiftKey: true })
+    view = readViewport()
+    expect(view.zoom).toBeCloseTo(1)
+    expect(view.x).toBeCloseTo(0)
+    expect(view.y).toBeCloseTo(0)
+  })
+
+  it('does not zoom when clicking a form control with the Zoom tool active', async () => {
+    await renderEditor(makeProject())
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom tool' }))
+    fireEvent.click(screen.getByLabelText('Material folder'))
+    expect(readViewport()).toEqual({ x: 0, y: 0, zoom: 1 })
+  })
+
+  it('pans with the Pan tool without changing the project or dirty state', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pan tool' }))
+    dragMouse(canvas, { x: 100, y: 100 }, { x: 150, y: 130 })
+    expect(readViewport()).toEqual({ x: 50, y: 30, zoom: 1 })
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('pans with the middle mouse button over a node header for any tool', async () => {
+    const { session } = await renderEditor(makeProject())
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+
+    dragMouse(header, { x: 100, y: 100 }, { x: 140, y: 110 }, 1)
+    expect(readViewport()).toEqual({ x: 40, y: 10, zoom: 1 })
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 10, y: 20 })
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('does not drag or select a node when panning over its header with the Pan tool', async () => {
+    const { session } = await renderEditor(makeProject())
+    fireEvent.click(screen.getByRole('button', { name: 'Pan tool' }))
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+
+    dragMouse(header, { x: 100, y: 100 }, { x: 160, y: 140 })
+    expect(readViewport()).toEqual({ x: 60, y: 40, zoom: 1 })
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 10, y: 20 })
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('pans with Space and primary drag over a port without connecting or selecting', async () => {
+    const { session } = await renderEditor(makeProject())
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    const before = session.getState()
+    const port = portButton('mat output diffuse')
+
+    canvas.focus()
+    fireEvent.keyDown(window, { key: ' ' })
+    fireEvent.mouseDown(port, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(window, { clientX: 150, clientY: 120 })
+    fireEvent.mouseUp(window, { clientX: 150, clientY: 120 })
+    fireEvent.click(port)
+    fireEvent.keyUp(window, { key: ' ' })
+
+    expect(readViewport()).toEqual({ x: 50, y: 20, zoom: 1 })
+    expect(screen.queryByText(/Connecting from/)).toBeNull()
+    expect(document.querySelector('.wire-pending')).toBeNull()
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('ignores Space for panning while a node input has focus', async () => {
+    const { session } = await renderEditor(makeProject())
+    const input = screen.getByLabelText('Material folder') as HTMLInputElement
+    input.focus()
+    fireEvent.keyDown(input, { key: ' ' })
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+
+    dragMouse(header, { x: 100, y: 100 }, { x: 150, y: 130 })
+    expect(readViewport()).toEqual({ x: 0, y: 0, zoom: 1 })
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 60, y: 50 })
+  })
+
+  it('ignores Space for panning while a button has focus', async () => {
+    const { session } = await renderEditor(makeProject())
+    const panButton = screen.getByRole('button', { name: 'Pan tool' })
+    panButton.focus()
+    fireEvent.keyDown(panButton, { key: ' ' })
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+
+    dragMouse(header, { x: 100, y: 100 }, { x: 130, y: 120 })
+    expect(readViewport()).toEqual({ x: 0, y: 0, zoom: 1 })
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 40, y: 40 })
+  })
+
+  it('clears held Space on window blur', async () => {
+    const { session } = await renderEditor(makeProject())
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    canvas.focus()
+    fireEvent.keyDown(window, { key: ' ' })
+    fireEvent.blur(window)
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+
+    dragMouse(header, { x: 100, y: 100 }, { x: 130, y: 120 })
+    expect(readViewport()).toEqual({ x: 0, y: 0, zoom: 1 })
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 40, y: 40 })
+  })
+
+  it('zooms toward the pointer on wheel and enforces zoom limits while preventing default', async () => {
+    const { session } = await renderEditor(makeProject())
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    mockCanvasRect(canvas, { left: 100, top: 50, width: 400, height: 300 })
+    const before = session.getState()
+
+    const dispatchWheel = (deltaY: number, deltaMode = 0) => {
+      const event = new WheelEvent('wheel', {
+        deltaY,
+        deltaMode,
+        clientX: 300,
+        clientY: 200,
+        bubbles: true,
+        cancelable: true,
+      })
+      act(() => {
+        canvas.dispatchEvent(event)
+      })
+      return event
+    }
+
+    expect(dispatchWheel(-120).defaultPrevented).toBe(true)
+    let view = readViewport()
+    expect(view.zoom).toBeGreaterThan(1)
+    expect(view.zoom).toBeLessThanOrEqual(4)
+    expect((200 - view.x) / view.zoom).toBeCloseTo(200)
+    expect((150 - view.y) / view.zoom).toBeCloseTo(150)
+
+    for (let index = 0; index < 12; index += 1) {
+      expect(dispatchWheel(-240).defaultPrevented).toBe(true)
+    }
+    view = readViewport()
+    expect(view.zoom).toBe(4)
+    expect((200 - view.x) / view.zoom).toBeCloseTo(200)
+    expect((150 - view.y) / view.zoom).toBeCloseTo(150)
+
+    for (let index = 0; index < 20; index += 1) {
+      expect(dispatchWheel(240).defaultPrevented).toBe(true)
+    }
+    view = readViewport()
+    expect(view.zoom).toBe(0.25)
+    expect((200 - view.x) / view.zoom).toBeCloseTo(200)
+    expect((150 - view.y) / view.zoom).toBeCloseTo(150)
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('drags nodes in graph coordinates at a non-default pan and zoom', async () => {
+    const { session } = await renderEditor(makeProject())
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    mockCanvasRect(canvas, { left: 0, top: 0, width: 400, height: 400 })
+
+    dragMouse(canvas, { x: 100, y: 100 }, { x: 150, y: 130 }, 1)
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    expect(readViewport().zoom).toBeCloseTo(1.25)
+
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+    fireEvent.mouseDown(header, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(window, { clientX: 200, clientY: 150 })
+    expect(card.style.left).toBe('90px')
+    expect(card.style.top).toBe('60px')
+    expect(wireFor('connection-1').getAttribute('d')).toContain('M 320 112')
+
+    fireEvent.mouseUp(window, { clientX: 200, clientY: 150 })
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 90, y: 60 })
+    expect(session.getState().dirty).toBe(true)
   })
 })
 
