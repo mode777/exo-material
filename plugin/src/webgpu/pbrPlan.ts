@@ -1,7 +1,7 @@
+import { EXPORT_RESOLUTION_PIXELS } from '../export/exportPaths'
 import { validateProject } from '../graph/validate'
-import type { MaterialProject } from '../graph/types'
+import type { ExportResolution, MaterialProject } from '../graph/types'
 import {
-  PREVIEW_SIZE,
   buildPreviewPlan,
   getPreviewMapOutputs,
   textureKey,
@@ -11,6 +11,8 @@ import {
 export const SPHERE_MAPS = ['baseColor', 'normal', 'roughness', 'metalness', 'ao'] as const
 export type SphereMap = (typeof SPHERE_MAPS)[number]
 
+export const MIN_SPHERE_PREVIEW_SIZE = EXPORT_RESOLUTION_PIXELS['1k']
+
 export interface SpherePlan {
   maps: Partial<Record<SphereMap, string>>
   steps: PreviewStep[]
@@ -19,13 +21,39 @@ export interface SpherePlan {
 
 export type SpherePlanResult = { ok: true; plan: SpherePlan } | { ok: false; error: string }
 
+export type SpherePreviewResolutionResult =
+  | { ok: true; resolution: number; requested: number; fallback: boolean }
+  | { ok: false; error: string }
+
+export function resolveSpherePreviewResolution(
+  exportResolution: ExportResolution,
+  maxTextureDimension2D: number,
+): SpherePreviewResolutionResult {
+  const requested = EXPORT_RESOLUTION_PIXELS[exportResolution]
+  if (!Number.isFinite(maxTextureDimension2D) || maxTextureDimension2D < MIN_SPHERE_PREVIEW_SIZE) {
+    return {
+      ok: false,
+      error: `PBR sphere preview requires a WebGPU device that supports at least ${MIN_SPHERE_PREVIEW_SIZE}x${MIN_SPHERE_PREVIEW_SIZE} textures, but this device supports ${Number.isFinite(maxTextureDimension2D) ? `${maxTextureDimension2D}x${maxTextureDimension2D}` : 'an unknown size'}. Exo Material does not fall back to WebGL or a smaller preview target.`,
+    }
+  }
+  if (requested <= maxTextureDimension2D) {
+    return { ok: true, resolution: requested, requested, fallback: false }
+  }
+  return {
+    ok: true,
+    resolution: MIN_SPHERE_PREVIEW_SIZE,
+    requested,
+    fallback: true,
+  }
+}
+
 function isSphereMap(value: string): value is SphereMap {
   return (SPHERE_MAPS as readonly string[]).includes(value)
 }
 
 export function buildSpherePlan(
   project: MaterialProject,
-  resolution = PREVIEW_SIZE,
+  resolution = EXPORT_RESOLUTION_PIXELS[project.exportSettings.resolution],
 ): SpherePlanResult {
   const errors = validateProject(project).filter((issue) => issue.severity === 'error')
   if (errors.length > 0) {

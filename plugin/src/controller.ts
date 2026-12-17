@@ -1,17 +1,27 @@
 import { connectBrowserPlugin } from '@exo/plugin-sdk/browser'
 import { errorDetails, renderObservation } from './observation'
 
+export interface ControllerRegistration {
+  register(contribution: { glob: string; entry: string; label?: string }): void
+  registerPanel(id: string): void
+}
+
+export function registerPluginContributions(registration: ControllerRegistration): void {
+  registration.register({
+    glob: '**/*.material.json',
+    entry: 'editor.html',
+    label: 'Material',
+  })
+  registration.registerPanel('material-sidebar')
+}
+
 async function main(): Promise<void> {
   try {
     const connection = await connectBrowserPlugin()
     if (connection.mode !== 'register') {
       throw new Error('The controller entry must be mounted in register mode.')
     }
-    connection.registration.register({
-      glob: '**/*.material.json',
-      entry: 'editor.html',
-      label: 'Material',
-    })
+    registerPluginContributions(connection.registration)
     const ack = await connection.registration.complete()
     renderObservation(
       { mode: 'register', phase: 'complete', accepted: ack.accepted, rejected: ack.rejected },
@@ -28,4 +38,6 @@ async function main(): Promise<void> {
   }
 }
 
-void main()
+if (typeof document !== 'undefined') {
+  void main()
+}

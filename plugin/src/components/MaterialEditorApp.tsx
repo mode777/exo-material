@@ -1,26 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { validateProject } from '../graph/validate'
-import {
-  parseProjectText,
-  removeConnection,
-  serializeProject,
-  updateExportSettings,
-} from '../graph/project'
-import type { ExportWorkspaceWriter } from '../export/exportMaterial'
+import { useEffect, useRef, useState } from 'react'
+import { parseProjectText, serializeProject, updateExportSettings } from '../graph/project'
 import type { MaterialProject } from '../graph/types'
+import type { EditorPanelClient, EditorPanelSyncResult } from '../panelBridge'
+import { useEditorPanelSync } from '../panelBridge'
 import type { MaterialEditorSession, SessionState } from '../session'
-import type { PreviewWorkspaceReader } from '../webgpu/workspaceSources'
-import { ExportPanel } from './ExportPanel'
-import { ExportSettingsPanel } from './ExportSettingsPanel'
 import { GraphEditor } from './GraphEditor'
-import { MapPreviewPanel } from './MapPreviewPanel'
-import { PbrSpherePanel } from './PbrSpherePanel'
-import { ValidationPanel } from './ValidationPanel'
-import { WebGpuProbe } from './WebGpuProbe'
 
 interface MaterialEditorAppProps {
   session?: MaterialEditorSession
   bootError?: string | null
+  editor?: EditorPanelClient | null
 }
 
 function useSessionState(session: MaterialEditorSession): SessionState {
@@ -32,7 +21,7 @@ function useSessionState(session: MaterialEditorSession): SessionState {
   return state
 }
 
-export function MaterialEditorApp({ session, bootError }: MaterialEditorAppProps) {
+export function MaterialEditorApp({ session, bootError, editor }: MaterialEditorAppProps) {
   if (bootError || !session) {
     return (
       <main className="app app-boot">
@@ -43,15 +32,25 @@ export function MaterialEditorApp({ session, bootError }: MaterialEditorAppProps
       </main>
     )
   }
-  return <MaterialEditor session={session} />
+  return <MaterialEditor session={session} editor={editor} />
 }
 
-function MaterialEditor({ session }: { session: MaterialEditorSession }) {
+function MaterialEditor({
+  session,
+  editor,
+}: {
+  session: MaterialEditorSession
+  editor?: EditorPanelClient | null
+}) {
   const state = useSessionState(session)
   const [project, setProject] = useState<MaterialProject | null>(null)
   const [parseError, setParseError] = useState<string | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const lastSerialized = useRef<string | null>(null)
+  const projectRef = useRef<MaterialProject | null>(null)
+  const stateRef = useRef(state)
+  projectRef.current = project
+  stateRef.current = state
 
   useEffect(() => {
     if (state.status === 'disposed') return
@@ -73,36 +72,37 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
     }
   }, [project, selectedNodeId])
 
-  const validationIssues = useMemo(
-    () => (project ? validateProject(project) : []),
-    [project],
-  )
-
-  const workspace = useMemo<PreviewWorkspaceReader>(
-    () => ({
-      readText: (path) => session.readTextFile(path),
-      readBinary: (path) => session.readBinaryFile(path),
-    }),
-    [session],
-  )
-
-  const exportWriter = useMemo<ExportWorkspaceWriter>(
-    () => ({
-      ensureDirectory: (path) => session.ensureWorkspaceDirectory(path),
-      writeFile: (path, content) => session.writeWorkspaceFile(path, content),
-    }),
-    [session],
-  )
-
-  const pickMaterialFolder = useMemo(() => () => session.pickMaterialFolder(), [session])
-
   const updateProject = (next: MaterialProject) => {
     const text = serializeProject(next)
     lastSerialized.current = text
+    setProjectAndSession(next, text)
+  }
+
+  const setProjectAndSession = (next: MaterialProject, text: string) => {
+    projectRef.current = next
     setProject(next)
     session.setContent(text)
   }
 
+  const applyExportSettingsFromPanel = (patch: Parameters<typeof updateExportSettings>[1]) => {
+    const current = projectRef.current
+    if (!current) return null
+    const next = updateExportSettings(current, patch)
+    const text = serializeProject(next)
+    lastSerialized.current = text
+    setProjectAndSession(next, text)
+    return { path: stateRef.current.path, content: text }
+  }
+
+  const panelSync: EditorPanelSyncResult = useEditorPanelSync({
+    editor,
+    path: state.path,
+    content: state.content,
+    enabled: state.status !== 'loading' && state.status !== 'disposed',
+    applyExportSettings: applyExportSettingsFromPanel,
+  })
+
+  const pickMaterialFolder = () => session.pickMaterialFolder()
   const disabled = state.status === 'disposed'
 
   return (
@@ -119,6 +119,11 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
         </span>
       </header>
 
+      {panelSync.statusError ? (
+        <p role="alert" className="error">
+          {panelSync.statusError}
+        </p>
+      ) : null}
       {state.status === 'loading' ? <p className="hint">Loading material project…</p> : null}
       {state.error ? (
         <p role="alert" className="error">
@@ -136,7 +141,7 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
           {parseError}
         </p>
       ) : project && state.status !== 'loading' ? (
-        <div className="editor-layout">
+        <div className="editor-frame">
           <GraphEditor
             project={project}
             onChange={updateProject}
@@ -144,46 +149,6 @@ function MaterialEditor({ session }: { session: MaterialEditorSession }) {
             onSelectNode={setSelectedNodeId}
             pickMaterialFolder={pickMaterialFolder}
           />
-          <aside className="editor-sidebar">
-            <MapPreviewPanel project={project} workspace={workspace} />
-            <PbrSpherePanel project={project} workspace={workspace} />
-            <ValidationPanel issues={validationIssues} />
-            <section className="connections-panel" aria-label="Connections">
-              <h2>Connections</h2>
-              {project.connections.length === 0 ? (
-                <p className="hint">No connections yet.</p>
-              ) : (
-                <ul className="connections-list">
-                  {project.connections.map((connection) => (
-                    <li key={connection.id}>
-                      <code>
-                        {connection.from.nodeId}.{connection.from.portId} → {connection.to.nodeId}.
-                        {connection.to.portId}
-                      </code>
-                      <button
-                        type="button"
-                        aria-label={`Remove connection ${connection.id}`}
-                        onClick={() => updateProject(removeConnection(project, connection.id))}
-                      >
-                        Remove
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-            <ExportSettingsPanel
-              settings={project.exportSettings}
-              onChange={(patch) => updateProject(updateExportSettings(project, patch))}
-            />
-            <ExportPanel
-              project={project}
-              projectPath={state.path}
-              workspace={workspace}
-              writer={exportWriter}
-            />
-            <WebGpuProbe />
-          </aside>
         </div>
       ) : parseError === null && state.status === 'ready' ? (
         <p className="hint">Loading material project…</p>

@@ -1,6 +1,12 @@
 import type { MaterialProject } from '../graph/types'
 import { buildPreviewPlan, PREVIEW_SIZE, type PreviewPlan, type PreviewStep } from './graphPlan'
-import { buildSpherePlan, type SpherePlan } from './pbrPlan'
+import { loadBundledHdri, uploadRadianceHdr } from './hdri'
+import { DEFAULT_SPHERE_ORBIT, type SphereOrbit } from './pbrOrbit'
+import {
+  buildSpherePlan,
+  resolveSpherePreviewResolution,
+  type SpherePlan,
+} from './pbrPlan'
 import { generateSphereShader } from './pbrShader'
 import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
 import {
@@ -19,6 +25,8 @@ export type PreviewRenderResult = { ok: true } | { ok: false; error: string }
 export interface WebGpuPreviewRendererOptions {
   /** Injectable for tests; defaults to the global navigator.gpu. */
   gpu?: GPU | null
+  /** Injectable for tests; defaults to loading the bundled HDRI asset URL. */
+  loadHdri?: () => Promise<Uint8Array>
 }
 
 const BLIT_SHADER = `struct VertexOutput {
@@ -72,18 +80,32 @@ export class WebGpuPreviewRenderer {
   private readonly solidTextures: GPUTexture[] = []
   private readonly pipelines = new Map<string, Promise<GPURenderPipeline>>()
   private readonly sourcePipelines = new Map<string, Promise<GPURenderPipeline>>()
+  private readonly maxTextureDimension2D: number
+  private readonly sphereUniformBuffer: GPUBuffer
   private textures = new Map<string, TextureResource>()
   private sourceTextures = new Map<string, TextureResource>()
   private transientBuffers: GPUBuffer[] = []
+  private environment: TextureResource | null = null
+  private sphereCacheKey: string | null = null
+  private spherePlan: SpherePlan | null = null
+  private configuredCanvasSize = PREVIEW_SIZE
   private disposed = false
   private queue: Promise<unknown> = Promise.resolve()
 
   private constructor(
     private readonly device: GPUDevice,
     private readonly context: GPUCanvasContext,
+    private readonly canvas: HTMLCanvasElement,
+    private readonly canvasFormat: GPUTextureFormat,
     private readonly blitPipeline: GPURenderPipeline,
     private readonly spherePipeline: GPURenderPipeline,
+    private readonly hdriLoader: () => Promise<Uint8Array>,
   ) {
+    this.maxTextureDimension2D = device.limits?.maxTextureDimension2D ?? 8192
+    this.sphereUniformBuffer = device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    })
     this.sampler = device.createSampler({
       magFilter: 'linear',
       minFilter: 'linear',
@@ -189,7 +211,15 @@ export class WebGpuPreviewRenderer {
           primitive: { topology: 'triangle-list' },
         }),
       ])
-      return new WebGpuPreviewRenderer(device, context, blitPipeline, spherePipeline)
+      return new WebGpuPreviewRenderer(
+        device,
+        context,
+        canvas,
+        format,
+        blitPipeline,
+        spherePipeline,
+        options.loadHdri ?? (() => loadBundledHdri()),
+      )
     } catch (error) {
       context.unconfigure?.()
       device.destroy?.()
@@ -212,8 +242,9 @@ export class WebGpuPreviewRenderer {
   renderSphere(
     project: MaterialProject,
     workspace: PreviewWorkspaceReader | null = null,
+    orbit: SphereOrbit = DEFAULT_SPHERE_ORBIT,
   ): Promise<PreviewRenderResult> {
-    const run = this.queue.then(() => this.doRenderSphere(project, workspace))
+    const run = this.queue.then(() => this.doRenderSphere(project, workspace, orbit))
     this.queue = run.catch(() => undefined)
     return run
   }
@@ -227,6 +258,19 @@ export class WebGpuPreviewRenderer {
     } catch {
       // Ignore cleanup errors after device loss.
     }
+    try {
+      this.sphereUniformBuffer.destroy()
+    } catch {
+      // Ignore cleanup errors after device loss.
+    }
+    try {
+      this.environment?.texture.destroy()
+    } catch {
+      // Ignore cleanup errors after device loss.
+    }
+    this.environment = null
+    this.sphereCacheKey = null
+    this.spherePlan = null
     for (const texture of this.solidTextures) {
       try {
         texture.destroy()
@@ -267,36 +311,98 @@ export class WebGpuPreviewRenderer {
   private async doRenderSphere(
     project: MaterialProject,
     workspace: PreviewWorkspaceReader | null,
+    orbit: SphereOrbit,
   ): Promise<PreviewRenderResult> {
     if (this.disposed) return { ok: false, error: 'Preview renderer was disposed.' }
-    const planResult = buildSpherePlan(project, PREVIEW_SIZE)
+    const target = resolveSpherePreviewResolution(
+      project.exportSettings.resolution,
+      this.maxTextureDimension2D,
+    )
+    if (!target.ok) return { ok: false, error: target.error }
+    const planResult = buildSpherePlan(project, target.resolution)
     if (!planResult.ok) return { ok: false, error: planResult.error }
     try {
-      await this.renderSpherePlan(planResult.plan, workspace)
+      const cacheKey = `${planResult.plan.resolution}:${JSON.stringify(project)}`
+      await this.renderSpherePlan(planResult.plan, cacheKey, workspace, orbit)
       return { ok: true }
     } catch (error) {
       return { ok: false, error: `PBR sphere render failed: ${messageOf(error)}` }
     }
   }
 
+  private prepareCanvas(size: number): void {
+    if (this.canvas.width !== size || this.canvas.height !== size) {
+      this.canvas.width = size
+      this.canvas.height = size
+    }
+    if (this.configuredCanvasSize !== size) {
+      this.context.configure({
+        device: this.device,
+        format: this.canvasFormat,
+        alphaMode: 'opaque',
+      })
+      this.configuredCanvasSize = size
+    }
+  }
+
+  private async ensureEnvironment(): Promise<TextureResource> {
+    if (this.environment) return this.environment
+    let bytes: Uint8Array
+    try {
+      bytes = await this.hdriLoader()
+    } catch (error) {
+      throw new Error(
+        `Bundled HDRI lighting asset is unavailable: ${messageOf(error)} Exo Material requires its bundled HDRI and does not fall back to WebGL.`,
+        { cause: error },
+      )
+    }
+    const uploaded = uploadRadianceHdr(this.device, bytes)
+    if (!uploaded.ok) {
+      throw new Error(
+        `${uploaded.error} Exo Material requires its bundled HDRI and does not fall back to WebGL.`,
+      )
+    }
+    this.environment = { texture: uploaded.texture, view: uploaded.view }
+    return this.environment
+  }
+
   private async renderSpherePlan(
     plan: SpherePlan,
+    cacheKey: string,
     workspace: PreviewWorkspaceReader | null,
+    orbit: SphereOrbit,
   ): Promise<void> {
-    this.destroyTransient()
+    this.prepareCanvas(plan.resolution)
+    const environment = await this.ensureEnvironment()
+    const reuseMaps = this.sphereCacheKey === cacheKey && this.spherePlan !== null
     const encoder = this.device.createCommandEncoder()
-    for (const step of plan.steps) {
-      await this.renderStep(encoder, step, workspace)
+    if (!reuseMaps) {
+      this.destroyTransient()
+      this.sphereCacheKey = null
+      this.spherePlan = null
+      for (const step of plan.steps) {
+        await this.renderStep(encoder, step, workspace)
+      }
+      this.sphereCacheKey = cacheKey
+      this.spherePlan = plan
     }
+    const activePlan = this.spherePlan ?? plan
+    this.device.queue.writeBuffer(
+      this.sphereUniformBuffer,
+      0,
+      new Float32Array([orbit.yaw, orbit.pitch, 0, 0]) as Float32Array<ArrayBuffer>,
+    )
     const bindGroup = this.device.createBindGroup({
       layout: this.spherePipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: this.sampler },
-        { binding: 1, resource: this.mapView(plan.maps.baseColor, this.fallbackView) },
-        { binding: 2, resource: this.mapView(plan.maps.normal, this.flatNormalView) },
-        { binding: 3, resource: this.mapView(plan.maps.roughness, this.grayView) },
-        { binding: 4, resource: this.mapView(plan.maps.metalness, this.blackView) },
-        { binding: 5, resource: this.mapView(plan.maps.ao, this.fallbackView) },
+        { binding: 1, resource: this.mapView(activePlan.maps.baseColor, this.fallbackView) },
+        { binding: 2, resource: this.mapView(activePlan.maps.normal, this.flatNormalView) },
+        { binding: 3, resource: this.mapView(activePlan.maps.roughness, this.grayView) },
+        { binding: 4, resource: this.mapView(activePlan.maps.metalness, this.blackView) },
+        { binding: 5, resource: this.mapView(activePlan.maps.ao, this.fallbackView) },
+        { binding: 6, resource: environment.view },
+        { binding: 7, resource: { buffer: this.sphereUniformBuffer } },
       ],
     })
     this.encodeFullscreenPass(
@@ -317,7 +423,10 @@ export class WebGpuPreviewRenderer {
     plan: PreviewPlan,
     workspace: PreviewWorkspaceReader | null,
   ): Promise<void> {
+    this.prepareCanvas(PREVIEW_SIZE)
     this.destroyTransient()
+    this.sphereCacheKey = null
+    this.spherePlan = null
     const encoder = this.device.createCommandEncoder()
     for (const step of plan.steps) {
       await this.renderStep(encoder, step, workspace)

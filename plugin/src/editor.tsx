@@ -37,7 +37,7 @@ async function main(): Promise<void> {
       session.dispose()
     })
 
-    root.render(<MaterialEditorApp session={session} />)
+    root.render(<MaterialEditorApp session={session} editor={editor} />)
     await session.start()
     console.log('EXO_MATERIAL_EDITOR_READY', editor.file.path, editor.file.version)
   } catch (error) {

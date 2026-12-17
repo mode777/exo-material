@@ -83,15 +83,12 @@ select {
 }
 
 .app-header h1,
-.editor-sidebar h2,
 .graph-toolbar label,
 .validation-panel h2,
-.connections-panel h2,
 .export-settings-panel h2,
 .export-panel h2,
 .map-preview-panel h2,
-.pbr-sphere-panel h2,
-.webgpu-probe h2 {
+.pbr-sphere-panel h2 {
   margin: 0;
   font-weight: 600;
 }
@@ -100,12 +97,12 @@ select {
   font-size: 1.25em;
 }
 
-.editor-sidebar h2,
 .graph-toolbar span,
 .validation-panel h2,
-.connections-panel h2,
 .export-settings-panel h2,
-.webgpu-probe h2 {
+.export-panel h2,
+.map-preview-panel h2,
+.pbr-sphere-panel h2 {
   font-size: 0.95em;
 }
 
@@ -160,12 +157,15 @@ select {
   color: var(--exo-warning);
 }
 
-.editor-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
-  gap: 16px;
+.editor-frame {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+
+.sidebar-app {
+  overflow: auto;
 }
 
 .graph-editor {
@@ -374,22 +374,11 @@ select {
   flex-shrink: 0;
 }
 
-.editor-sidebar {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-height: 0;
-  overflow: auto;
-  padding-right: 2px;
-}
-
 .validation-panel,
-.connections-panel,
 .export-settings-panel,
 .export-panel,
 .map-preview-panel,
-.pbr-sphere-panel,
-.webgpu-probe {
+.pbr-sphere-panel {
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -399,8 +388,7 @@ select {
   background: var(--exo-surface);
 }
 
-.validation-list,
-.connections-list {
+.validation-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -425,22 +413,6 @@ select {
   color: var(--exo-warning);
 }
 
-.connections-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.connections-list code {
-  overflow: hidden;
-  color: var(--exo-muted-fg);
-  font-family: var(--exo-font-mono);
-  font-size: 0.85em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .field-row {
   display: flex;
   align-items: center;
@@ -458,7 +430,6 @@ select {
   color: var(--exo-success);
 }
 
-.probe-canvas,
 .preview-canvas {
   display: block;
   width: 100%;
@@ -467,9 +438,6 @@ select {
   border: 1px solid var(--exo-border);
   border-radius: var(--exo-radius);
   background: var(--exo-bg);
-}
-
-.preview-canvas {
   image-rendering: auto;
   aspect-ratio: 1;
 }
@@ -487,10 +455,6 @@ select {
 @media (max-width: 860px) {
   .app {
     overflow: auto;
-  }
-
-  .editor-layout {
-    grid-template-columns: 1fr;
   }
 
   .graph-canvas {
