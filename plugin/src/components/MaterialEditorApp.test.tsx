@@ -1596,6 +1596,94 @@ describe('MaterialEditorApp canvas viewport', () => {
     expect(session.getState().dirty).toBe(false)
   })
 
+  it.each(['edit', 'pan', 'zoom'] as const)(
+    'pans with the right mouse button from the canvas background for the %s tool',
+    async (tool) => {
+      cleanup()
+      const { session } = await renderEditor(makeProject())
+      const before = session.getState()
+      if (tool === 'pan') {
+        fireEvent.click(screen.getByRole('button', { name: 'Pan tool' }))
+      } else if (tool === 'zoom') {
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom tool' }))
+      }
+      const canvas = document.querySelector('.graph-canvas') as HTMLElement
+
+      dragMouse(canvas, { x: 100, y: 100 }, { x: 150, y: 125 }, 2)
+
+      expect(readViewport()).toEqual({ x: 50, y: 25, zoom: 1 })
+      expect(session.getState().content).toBe(before.content)
+      expect(session.getState().dirty).toBe(false)
+    },
+  )
+
+  it('pans with a right-button drag over a node header without selecting or moving it', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+
+    dragMouse(header, { x: 100, y: 100 }, { x: 140, y: 110 }, 2)
+
+    expect(readViewport()).toEqual({ x: 40, y: 10, zoom: 1 })
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 10, y: 20 })
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('pans with a right-button drag over a port without starting a connection or selecting', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const port = portButton('mat output diffuse')
+
+    dragMouse(port, { x: 100, y: 100 }, { x: 150, y: 120 }, 2)
+
+    expect(readViewport()).toEqual({ x: 50, y: 20, zoom: 1 })
+    expect(screen.queryByText(/Connecting from/)).toBeNull()
+    expect(pendingWire()).toBeNull()
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('pans with a right-button drag over a wire without selecting or moving the node', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const wire = hitFor('connection-1')
+
+    dragMouse(wire, { x: 100, y: 100 }, { x: 130, y: 145 }, 2)
+
+    expect(readViewport()).toEqual({ x: 30, y: 45, zoom: 1 })
+    expect(wireFor('connection-1').getAttribute('data-selected')).toBeNull()
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 10, y: 20 })
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('prevents the canvas context menu and treats a right-click without dragging as a no-op', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+
+    const contextMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    act(() => {
+      canvas.dispatchEvent(contextMenu)
+    })
+    expect(contextMenu.defaultPrevented).toBe(true)
+
+    fireEvent.mouseDown(header, { button: 2, clientX: 100, clientY: 100 })
+    fireEvent.mouseUp(window, { button: 2, clientX: 100, clientY: 100 })
+
+    expect(readViewport()).toEqual({ x: 0, y: 0, zoom: 1 })
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
   it('pans with Space and primary drag over a port without connecting or selecting', async () => {
     const { session } = await renderEditor(makeProject())
     const canvas = document.querySelector('.graph-canvas') as HTMLElement
