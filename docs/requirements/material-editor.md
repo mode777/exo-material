@@ -1037,3 +1037,32 @@ Inline node previews SHALL NOT change map preview selection or resolution, PBR s
 
 - **WHEN** the graph displays inline node previews and the user previews a map, previews the PBR sphere, or exports the configured maps
 - **THEN** the map preview and PBR sphere keep their 256×256 WebGPU behavior and exports keep the existing filenames, resolutions, formats, `metadata.json` structure, and workspace write flow
+
+### Requirement: Provide consistent numeric input controls
+
+Numeric node parameters and the export JPG quality control SHALL use a shared slider-plus-editable-field numeric input control. The control SHALL pair a range slider and an editable numeric field side by side with consistent theme styling and no native browser number stepper icons, SHALL honor explicit `min`, `max`, and `step` metadata, and SHALL derive a deterministic sensible fallback slider range when a bound is missing without restricting finite values typed into the editable field. The editable field SHALL support natural draft editing without prepending or reintroducing zeros, SHALL NOT emit empty or `NaN` values, SHALL propagate valid finite numbers on change, and SHALL revert empty or invalid drafts to the last valid value on blur. Both controls SHALL be accessible with the field retaining the parameter or field name, the slider exposing a distinct accessible name and current value, and the slider remaining keyboard adjustable. This control SHALL NOT change project schema, validation rules, or dirty-state behavior.
+
+#### Scenario: Adjust a numeric parameter with slider and field
+
+- **WHEN** a node has a numeric parameter such as Scale
+- **THEN** the node card renders a range slider and an editable numeric field side by side, dragging or keyboard-adjusting the slider and editing the field both update the parameter through the existing `onParamChange` path, and no browser number-input stepper icons are shown
+
+#### Scenario: Derive fallback slider ranges for unbounded parameters
+
+- **WHEN** a numeric parameter omits `min` or `max`
+- **THEN** the slider uses a deterministic sensible fallback range derived from the available definition metadata and default step, while explicit bounds and steps are honored and the editable field still accepts and commits finite values outside the slider range; existing bounded parameter validation remains unchanged
+
+#### Scenario: Edit numeric drafts naturally
+
+- **WHEN** the user clears the numeric field or enters intermediate draft text
+- **THEN** the field does not prepend or reintroduce a zero and does not emit empty or `NaN` values, valid finite values propagate on change, and an empty or invalid draft reverts to the last valid value on blur
+
+#### Scenario: Configure JPG quality with the shared control
+
+- **WHEN** the export settings panel renders the JPG quality control
+- **THEN** it uses the shared slider-plus-field UI with a 0–1 range and 0.05 step, updates `jpgQuality` through the existing `onChange` path, keeps the field accessible name `JPG quality` with a distinct slider accessible name, and disables both controls when the export format is not JPG
+
+#### Scenario: Keep numeric controls accessible and themed
+
+- **WHEN** the user navigates numeric controls with a keyboard or assistive technology or switches Exo shell themes
+- **THEN** the editable field retains the parameter or field accessible name, the slider has a distinct accessible name, exposes its current value, and is keyboard adjustable, and the shared control uses `--exo-*` theme tokens

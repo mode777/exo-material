@@ -1,4 +1,5 @@
 import type { ExportFormat, ExportResolution, ExportSettings } from '../graph/types'
+import { NumericControl } from './NumericControl'
 
 interface ExportSettingsPanelProps {
   settings: ExportSettings
@@ -32,22 +33,18 @@ export function ExportSettingsPanel({ settings, onChange }: ExportSettingsPanelP
           <option value="jpg">JPG</option>
         </select>
       </label>
-      <label className="field-row">
+      <div className="field-row">
         <span>JPG quality</span>
-        <input
-          aria-label="JPG quality"
-          type="number"
+        <NumericControl
+          label="JPG quality"
+          value={settings.jpgQuality}
           min={0}
           max={1}
           step={0.05}
-          value={settings.jpgQuality}
           disabled={settings.format !== 'jpg'}
-          onChange={(event) => {
-            const next = Number(event.target.value)
-            if (event.target.value !== '' && Number.isFinite(next)) onChange({ jpgQuality: next })
-          }}
+          onChange={(next) => onChange({ jpgQuality: next })}
         />
-      </label>
+      </div>
     </section>
   )
 }
