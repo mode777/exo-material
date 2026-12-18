@@ -49,6 +49,7 @@ export class NodePreviewController {
   private readonly listeners = new Set<() => void>()
   private project: MaterialProject | null = null
   private visible: Set<string> | null = null
+  private collapsed = new Set<string>()
   private dragging = false
   private disposed = false
   private queue: string[] = []
@@ -115,6 +116,27 @@ export class NodePreviewController {
     }
   }
 
+  setCollapsedNodes(nodeIds: Iterable<string>): void {
+    if (this.disposed) return
+    const next = new Set(nodeIds)
+    let changed = next.size !== this.collapsed.size
+    if (!changed) {
+      for (const nodeId of next) {
+        if (!this.collapsed.has(nodeId)) {
+          changed = true
+          break
+        }
+      }
+    }
+    if (!changed) return
+    for (const nodeId of next) {
+      if (!this.collapsed.has(nodeId)) this.removeFromQueue(nodeId)
+    }
+    this.collapsed = next
+    this.enqueueVisiblePending()
+    this.scheduleFlush()
+  }
+
   setDragging(dragging: boolean): void {
     if (this.disposed || this.dragging === dragging) return
     this.dragging = dragging
@@ -168,6 +190,7 @@ export class NodePreviewController {
   }
 
   private isVisible(nodeId: string): boolean {
+    if (this.collapsed.has(nodeId)) return false
     return this.visible === null || this.visible.has(nodeId)
   }
 

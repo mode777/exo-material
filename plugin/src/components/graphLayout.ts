@@ -36,6 +36,18 @@ export function portCenterY(portIndex: number, previewHeight = 0): number {
   )
 }
 
+export function collapsedAnchorY(): number {
+  return NODE_HEADER_HEIGHT / 2
+}
+
+export function portAnchorY(
+  portIndex: number,
+  previewHeight = 0,
+  collapsed = false,
+): number {
+  return collapsed ? collapsedAnchorY() : portCenterY(portIndex, previewHeight)
+}
+
 export function clampZoom(zoom: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 }

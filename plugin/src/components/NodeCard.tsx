@@ -38,6 +38,8 @@ interface NodeCardProps {
   activeParamKey?: string | null
   onParamAction?: (paramKey: string) => void
   preview?: NodePreviewState | null
+  collapsed: boolean
+  onToggleCollapsed: () => void
 }
 
 function NodePreviewCanvas({ image, label }: { image: NodePreviewImage; label: string }) {
@@ -146,6 +148,8 @@ export function NodeCard({
   activeParamKey = null,
   onParamAction,
   preview = null,
+  collapsed,
+  onToggleCollapsed,
 }: NodeCardProps) {
   const previewable = hasNodePreview(definition)
   const portState = (portId: string, direction: 'input' | 'output') => {
@@ -167,7 +171,7 @@ export function NodeCard({
 
   return (
     <div
-      className={`node-card${selected ? ' selected' : ''}`}
+      className={`node-card${selected ? ' selected' : ''}${collapsed ? ' collapsed' : ''}`}
       data-node-id={node.id}
       data-node-type={node.type}
       style={{ left: x, top: y, width: NODE_WIDTH }}
@@ -185,6 +189,19 @@ export function NodeCard({
         <span className="node-id">{node.id}</span>
         <button
           type="button"
+          className="node-collapse"
+          aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${node.id}`}
+          aria-expanded={!collapsed}
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation()
+            onToggleCollapsed()
+          }}
+        >
+          <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+        </button>
+        <button
+          type="button"
           className="node-delete"
           aria-label={`Delete ${node.id}`}
           onMouseDown={(event) => event.stopPropagation()}
@@ -197,7 +214,7 @@ export function NodeCard({
         </button>
       </div>
 
-      {previewable ? (
+      {previewable && !collapsed ? (
         <div
           className="node-preview"
           data-node-preview-id={node.id}
@@ -216,6 +233,7 @@ export function NodeCard({
         </div>
       ) : null}
 
+      {collapsed ? null : (
       <div className="node-ports">
         <div className="node-port-column">
           {definition.inputs.map((port) => {
@@ -291,6 +309,7 @@ export function NodeCard({
           })}
         </div>
       </div>
+      )}
 
       {definition.params.length > 0 ? (
         <div className="node-params">

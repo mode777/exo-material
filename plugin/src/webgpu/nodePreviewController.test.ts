@@ -348,6 +348,48 @@ describe('NodePreviewController scheduler', () => {
     controller.dispose()
   })
 
+  it('skips collapsed nodes and re-enqueues visible pending nodes when expanded', async () => {
+    const debounce = manualDebounce()
+    const fake = fakeEngine()
+    const controller = new NodePreviewController({ engine: fake.engine, debounce: debounce.debounce })
+    controller.setCollapsedNodes(['a'])
+    controller.setVisibleNodes(new Set(['a', 'b']))
+    controller.setProject(project([node('a', 'noise'), node('b', 'checker')]))
+    await debounce.flush()
+    expect(fake.renderNodePreview.mock.calls.map((call) => call[1])).toEqual(['b'])
+
+    controller.setNodeVisible('a', true)
+    await debounce.flush()
+    expect(fake.renderNodePreview.mock.calls.map((call) => call[1])).toEqual(['b'])
+
+    fake.renderNodePreview.mockClear()
+    controller.setCollapsedNodes([])
+    await debounce.flush()
+    expect(fake.renderNodePreview.mock.calls.map((call) => call[1])).toEqual(['a'])
+    expect(controller.getState('a').status).toBe('ready')
+    controller.dispose()
+  })
+
+  it('reuses cached previews when a collapsed node is expanded', async () => {
+    const debounce = manualDebounce()
+    const fake = fakeEngine()
+    const controller = new NodePreviewController({ engine: fake.engine, debounce: debounce.debounce })
+    controller.setVisibleNodes(new Set(['a', 'b']))
+    controller.setProject(project([node('a', 'noise'), node('b', 'checker')]))
+    await debounce.flush()
+    expect(fake.renderNodePreview).toHaveBeenCalledTimes(2)
+    const cached = controller.getState('a')
+    fake.renderNodePreview.mockClear()
+
+    controller.setCollapsedNodes(['a'])
+    await debounce.flush()
+    controller.setCollapsedNodes([])
+    await debounce.flush()
+    expect(fake.renderNodePreview).not.toHaveBeenCalled()
+    expect(controller.getState('a')).toEqual(cached)
+    controller.dispose()
+  })
+
   it('disposes the engine and cancels pending scheduling', async () => {
     const debounce = manualDebounce()
     const fake = fakeEngine()

@@ -66,6 +66,8 @@ describe('generic parameter actions', () => {
         onParamChange={vi.fn()}
         onPortClick={vi.fn()}
         onParamAction={onParamAction}
+        collapsed={false}
+        onToggleCollapsed={vi.fn()}
       />,
     )
     const button = screen.getByRole('button', { name: 'Choose target…' })
@@ -87,6 +89,8 @@ describe('generic parameter actions', () => {
         onParamChange={vi.fn()}
         onPortClick={vi.fn()}
         onParamAction={onParamAction}
+        collapsed={false}
+        onToggleCollapsed={vi.fn()}
         activeParamKey="target"
       />,
     )

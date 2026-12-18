@@ -350,9 +350,24 @@ select {
   font-size: 0.85em;
 }
 
+.node-collapse,
 .node-delete {
   padding: 0 5px;
   line-height: 1.3;
+}
+
+.node-collapse {
+  color: var(--exo-fg);
+}
+
+.node-collapse:hover:not(:disabled) {
+  border-color: var(--exo-focus);
+  background: var(--exo-surface);
+}
+
+.node-card.collapsed .node-header {
+  border-bottom: none;
+  border-radius: var(--exo-radius);
 }
 
 .node-preview {
