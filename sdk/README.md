@@ -4,6 +4,16 @@ Typed client for the Exo v1 plugin protocol. It owns the plugin side of the
 envelope, handshake, registration, file-handler and event flows so a plugin does
 not hand-roll security-relevant message plumbing.
 
+## Repository context
+
+This vendored package lives under `sdk/` in the Exo Material repository and
+must stay unmodified unless a change is explicitly scoped; see
+[AGENTS.md](AGENTS.md). For the configured plugin that consumes it and the
+repository workflow, see the [root README](../README.md),
+[repository AGENTS.md](../AGENTS.md),
+[project context](../docs/project-context.md), and
+[architecture notes](../docs/architecture.md).
+
 The package is private to this repository for v1 (D12). The core is DOM-free and
 is consumed as TypeScript source by the template and the shell conformance
 tests. `@exo/plugin-sdk/browser` is the only entry point that reads the URL
@@ -119,9 +129,9 @@ const cleanup = await followTheme(editor, {
 `followTheme` applies `shell/init.theme`, subscribes to `theme/changed` when the
 manifest has `events:subscribe`, and returns a listener cleanup. Without the
 permission it only applies the initial theme. `applyTheme(theme)` is the lower
-level primitive for a plugin with its own subscription. The token contract and
-the full palette are in
-[`docs/contracts/plugin-styling.md`](../../docs/contracts/plugin-styling.md).
+level primitive for a plugin with its own subscription. The token palette is
+defined in [`src/theme.css`](./src/theme.css); plugin theme conventions are
+summarized in [`docs/project-context.md`](../docs/project-context.md).
 
 ## Injected transport
 
@@ -153,5 +163,7 @@ shell conformance tests are exercised.
 'unsupported-version'`, `expected` and `received` before any registration or
   file message is sent.
 
-See [`docs/contracts/plugin-sdk.md`](../../docs/contracts/plugin-sdk.md) for the
-normative contract.
+The exported API surface is defined by [`src/index.ts`](./src/index.ts) and the
+modules under [`src/`](./src/); the package version and entry points are declared
+in [`package.json`](./package.json). Protocol versioning and compatibility rules
+are also summarized in [`docs/project-context.md`](../docs/project-context.md).

@@ -14,6 +14,18 @@ ref/              reference material metadata
 docs/             project context, living requirements, and architecture notes
 ```
 
+## Repository components
+
+- **AI factory** (`.github/`, `.opencode/agents/`, `scripts/factory/`): workflows,
+  issue templates, role agents, and deterministic checks. See [AGENTS.md](AGENTS.md)
+  and [scripts/factory/checks.sh](scripts/factory/checks.sh).
+- **Plugin SDK** (`sdk/`, `@exo/plugin-sdk` including `@exo/plugin-sdk/testing`):
+  the vendored typed client for the Exo plugin protocol. See
+  [sdk/README.md](sdk/README.md) and [sdk/AGENTS.md](sdk/AGENTS.md).
+- **Exo Material plugin** (`plugin/`): the material editor pages, source, and
+  manifest. See [plugin/README.md](plugin/README.md) and
+  [plugin/AGENTS.md](plugin/AGENTS.md).
+
 See [docs/architecture.md](docs/architecture.md) for the framework/node
 boundary, node registration contract, output-node capabilities, node bundle
 layout and startup loading, dependency rules, and the checklist for adding a

@@ -1,3 +1,15 @@
+## Repository components
+
+- **AI factory** (`.github/`, `.opencode/agents/`, `scripts/factory/`): workflows,
+  issue templates, role agents, and deterministic checks. See
+  [scripts/factory/checks.sh](scripts/factory/checks.sh).
+- **Plugin SDK** (`sdk/`, `@exo/plugin-sdk` including `@exo/plugin-sdk/testing`):
+  the vendored typed client for the Exo plugin protocol. See
+  [sdk/README.md](sdk/README.md) and [sdk/AGENTS.md](sdk/AGENTS.md).
+- **Exo Material plugin** (`plugin/`): the material editor pages, source, and
+  manifest. See [plugin/README.md](plugin/README.md) and
+  [plugin/AGENTS.md](plugin/AGENTS.md).
+
 ## AI factory
 
 This repository uses the GitHub-native AI factory (see [README](README.md)).
