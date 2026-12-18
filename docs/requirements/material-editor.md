@@ -1,4 +1,4 @@
-# material-editor Specification
+# material-editor Requirements
 
 ## Purpose
 A node-based Exo plugin for authoring PBR materials and exporting their texture maps and metadata.

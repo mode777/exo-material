@@ -16,8 +16,6 @@ jobs:
     name: Playwright E2E
     if: >-
       ${{
-        !startsWith(github.event.pull_request.head.ref, 'factory/spec/issue-') &&
-        !startsWith(github.event.pull_request.head.ref, 'factory/archive/issue-') &&
         !contains(github.event.pull_request.labels.*.name, 'skip-e2e')
       }}
     runs-on: ubuntu-latest

@@ -1,10 +1,10 @@
-# Spec Delta
+# node-architecture Requirements
 
 ## Purpose
 
 Define the extension boundary between the Exo Material framework and its node types so nodes self-register, depend only on framework contracts, and ship as a separately built bundle that the framework loads without knowing built-in node types.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Enforce one-way node dependency direction
 Framework code SHALL NOT import node modules or contain hardcoded logic keyed to built-in node type identifiers. Node modules SHALL depend on framework contracts and generic utilities, never the reverse, so the framework remains unaware of which node types exist.

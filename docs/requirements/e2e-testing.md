@@ -1,4 +1,4 @@
-# e2e-testing Specification
+# e2e-testing Requirements
 
 ## Purpose
 
@@ -102,17 +102,12 @@ The Playwright suite SHALL verify that the editor and panel follow shell theme c
 
 ### Requirement: Run E2E as a pre-merge pull request workflow
 
-The repository SHALL provide a dedicated GitHub Actions workflow that builds the plugin, installs Chromium, and runs the Playwright suite on pull requests as a required merge check. It SHALL skip spec/archive factory branches and opted-out PRs at job level so the check resolves without running, and SHALL NOT alter `scripts/factory/checks.sh`.
+The repository SHALL provide a dedicated GitHub Actions workflow that builds the plugin, installs Chromium, and runs the Playwright suite on pull requests as a required merge check. It SHALL skip opted-out PRs at job level so the check resolves without running, and SHALL NOT alter `scripts/factory/checks.sh`.
 
 #### Scenario: Run on ordinary pull requests
 
 - **WHEN** a pull request is opened, synchronized, reopened, marked ready for review, or relabeled on a normal branch
 - **THEN** the E2E workflow installs Chromium, builds the plugin, runs the E2E suite, and reports success or failure as its job result
-
-#### Scenario: Skip factory spec and archive branches
-
-- **WHEN** a pull request's head branch matches `factory/spec/issue-*` or `factory/archive/issue-*`
-- **THEN** the E2E job is skipped without running Playwright and the required check resolves as successful rather than pending
 
 #### Scenario: Skip docs-only pull requests by label
 

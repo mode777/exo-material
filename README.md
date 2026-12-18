@@ -7,13 +7,11 @@ Node-based material editor delivered as an Exo editor plugin. It opens `*.materi
 ```text
 sdk/              vendored @exo/plugin-sdk (keep unmodified)
 plugin/           Exo plugin pages and source
-openspec/         OpenSpec baseline specs and change archive
-scripts/factory/  deterministic checks and factory automation scripts
+scripts/factory/  deterministic checks, plan template, and factory automation scripts
 .github/          issue templates, factory workflows, Pages deploy
 .opencode/agents/ factory role agents
-.agents/skills/   project-scoped OpenSpec skills
 ref/              reference material metadata
-docs/             contributor architecture notes
+docs/             project context, living requirements, and architecture notes
 ```
 
 See [docs/architecture.md](docs/architecture.md) for the framework/node
@@ -38,7 +36,7 @@ npm run lint
 
 ## AI factory
 
-This repository uses the lightweight GitHub-native AI factory (from [mode777/ai-factory](https://github.com/mode777/ai-factory)) with OpenSpec. Issues are clarified and planned into OpenSpec changes before implementation, and human approvals gate the spec, implementation, and archive pull requests.
+This repository uses the lightweight GitHub-native AI factory (from [mode777/ai-factory](https://github.com/mode777/ai-factory)). Issues are clarified, planned in a GitHub comment, implemented automatically, and gated by human PR approval.
 
 One-time GitHub setup (run from a checkout authenticated with `gh`):
 
@@ -49,18 +47,18 @@ scripts/factory/setup-repo.sh --protect
 gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 ```
 
-- Project context and OpenSpec rules live in `openspec/config.yaml`.
-- Baseline capabilities live in `openspec/specs/`.
+- Project context and conventions live in `docs/project-context.md`.
+- Living requirements docs live in `docs/requirements/`; architecture docs live in `docs/architecture.md`.
 - Deterministic checks live in `scripts/factory/checks.sh` and run `npm test`, `npm run lint`, `npm run typecheck`, and `npm run build`.
-- The Builder/Verifier workflow reuses an existing `factory/impl/issue-*` branch when present and merges the latest `main` before verification. If that produces conflicts, the Builder resolves them in the working tree while preserving both changes, then checks and independent verification run again.
-- Factory PRs use `Refs #N` so implementation merges do not close issues early. Issues stay open through implementation and archive; `Factory / Finalize` labels `factory:done` and closes the issue only after the Archive PR merges. Blocked issues remain open with recovery guidance.
-- Factory issue labels and slash commands run through one routing workflow, `Factory / Issue Events`. Factory state is modeled by `scripts/factory/state_machine.py`: an issue has at most one state label (`factory:<state>`), `set_state.py` validates automation transitions, Clarifier/Planner validate their own entry transitions, and a fallback guard job removes illegal or duplicate manual state labels with guidance. `factory:retrospective` is a non-state label.
-- Every blocked issue/PR comment includes a **Needs human action** section with the exact next step. When approval is required (Spec, Implementation, or Archive PR), the factory posts a clear approval/merge checklist with the PR link and `factory/gate` requirement.
-- If an issue is `factory:blocked` or `factory:review`, comment `/factory build` on the issue or its implementation PR to retry the existing branch: the factory syncs `main`, automatically resolves merge conflicts, and re-runs checks and verification.
-- If archiving is blocked (`factory:blocked` or `factory:archive`), comment `/factory archive` on the issue. The factory retries archiving, attempts an automatic repair of the active OpenSpec change when deterministic validation fails, and opens or updates the Archive PR.
-- When `main` advances, the `Factory / Sync Conflicts` workflow detects open conflicting implementation and archive PRs: implementation PRs start a Builder retry, and archive PRs are rebuilt from latest `main` through `Factory / Archive`. It comments on the PR with the outcome or a clear manual fallback.
-- `Factory / Weekly Retrospective` runs every Monday at 07:00 UTC (and can be dispatched manually with `dry_run=true`). It feeds issues updated in the last 7 days to OpenCode, opens a `factory:retrospective` issue with suggested AI-factory improvements, and posts nothing when no issues were handled.
-- Open a **Factory feature request** or **Factory bug report** issue, then apply the `factory:intake` label to start the Clarifier. Use `/factory clarify`, `/factory ready`, `/factory build`, and `/factory review` as described in the factory README.
+- Maintainer applies `factory:intake`; Clarifier asks only blocking questions. After the human approves scope with `/factory ready` or `factory:ready`, Planner posts a concise plan comment using `scripts/factory/plan_template.md` and implementation starts automatically.
+- Plans live only in GitHub issue comments. Only the `Implementation plan` section is mandatory; requirements, acceptance criteria, test cases, and architectural documentation sections are optional depending on the change. Every acceptance criterion must have a test (unit test where possible).
+- Builder/Reviewer runs on `factory/impl/issue-*`, syncs latest `main`, and resolves merge conflicts in the working tree while preserving both changes. The PR gets a concise proof-of-work comment for requirements written, architectural docs written, tests, and implementation steps. Reviewer checks those claims, flags high-impact changes for human review, and automatically re-triggers implementation when issues are found.
+- Human approval and merge of the implementation PR is the only human PR gate. `factory/gate` remains the required deterministic PR check. Merging closes the issue via `Factory / Finalize` and sets `factory:done`.
+- Factory issue labels and slash commands run through one routing workflow, `Factory / Issue Events`. Factory state is modeled by `scripts/factory/state_machine.py`: states are `intake`, `needs-info`, `ready`, `plan`, `build`, `review`, `blocked`, and `done`; each issue has at most one state label (`factory:<state>`), and `factory:retrospective` is a non-state label.
+- Every blocked comment includes **Needs human action** with the exact next step. If an issue is `factory:blocked`, `factory:review`, or `factory:plan`, comment `/factory build` on the issue or implementation PR to retry the existing branch: the factory syncs `main`, resolves merge conflicts, and re-runs checks and review.
+- When `main` advances, `Factory / Sync Conflicts` detects open conflicting implementation PRs and automatically starts a Builder retry.
+- `Factory / Weekly Retrospective` runs every Monday at 07:00 UTC (and can be dispatched manually with `dry_run=true`). It feeds issues updated in the last 7 days to OpenCode, opens a `factory:retrospective` issue with concise AI-factory improvement suggestions, and posts nothing when no issues were handled.
+- Open a **Factory feature request** or **Factory bug report** issue, then apply the `factory:intake` label to start the Clarifier. Use `/factory clarify`, `/factory ready`, and `/factory build` as described in the factory README.
 
 ## Local test against the deployed Exo shell
 
