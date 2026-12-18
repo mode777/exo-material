@@ -329,6 +329,44 @@ describe('validateProject', () => {
     expect(validateProject(graph)).toEqual([])
   })
 
+  it('permits replacing an occupied input, rejects exact duplicates, and keeps multiple-connection validation', () => {
+    const occupied = project(
+      [
+        node('mat1', 'material'),
+        node('mat2', 'material'),
+        node('out', 'material-output'),
+      ],
+      [connect('c1', 'mat1', 'diffuse', 'out', 'baseColor')],
+    )
+    expect(
+      checkNewConnection(
+        occupied,
+        { nodeId: 'mat2', portId: 'diffuse' },
+        { nodeId: 'out', portId: 'baseColor' },
+      ),
+    ).toBeNull()
+    expect(
+      checkNewConnection(
+        occupied,
+        { nodeId: 'mat1', portId: 'diffuse' },
+        { nodeId: 'out', portId: 'baseColor' },
+      ),
+    ).toBe('Connection already exists.')
+
+    const invalid = project(
+      [
+        node('mat1', 'material'),
+        node('mat2', 'material'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat1', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'mat2', 'diffuse', 'out', 'baseColor'),
+      ],
+    )
+    expect(codes(invalid)).toContain('multiple-input-connections')
+  })
+
   it('rejects invalid new connections including cycles and duplicates', () => {
     const graph = project(
       [node('noise', 'noise'), node('blur1', 'blur'), node('blur2', 'blur')],

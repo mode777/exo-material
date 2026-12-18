@@ -117,6 +117,10 @@ If a graph or Material Input source is incomplete or invalid, then the material 
 - **WHEN** a Material Input source has missing or unreadable metadata or map files and the user starts an export
 - **THEN** the material editor reports an actionable error and blocks export
 
+#### Scenario: Multiple connections into one input still validate
+- **WHEN** a loaded project file contains multiple connections into the same input
+- **THEN** validation continues to report the `multiple-input-connections` error for that invalid loaded project; the error is retained for loaded-file detection and is not removed by single-connection replacement behavior
+
 ### Requirement: Show 2D map previews
 
 While editing a material, the material editor SHALL render the selected map connected to the Material Output node in a 2D preview in the right side panel, offering only connected map ports in PBR map order.
@@ -711,6 +715,11 @@ The material editor SHALL let users create a connection by dragging from a port 
 - **WHEN** the user presses a mouse button on an input port, drags to a compatible output port on another node, and releases
 - **THEN** a connection is added with the target output as its source and the dragged input as its destination, the project is marked dirty through the normal graph edit path, and the pending wire disappears
 
+#### Scenario: Drag replaces an existing connection on the target input
+
+- **WHEN** the user drags from an output to a compatible input that already has a connection, or from an input that already has a connection to a compatible output, and the new connection is otherwise valid
+- **THEN** the existing connection(s) into the target input are removed, only that input's connection(s) are replaced, the input ends up with the new connection, and the project is marked dirty through the normal graph edit path
+
 #### Scenario: Releasing on empty canvas cancels the drag
 
 - **WHEN** the user drags from a port and releases the mouse button without being over an opposite-direction port
@@ -738,6 +747,11 @@ While the user drags from a port, the material editor SHALL display a pending wi
 ### Requirement: Indicate incompatible drop targets
 
 While a port drag is active, the material editor SHALL evaluate the hovered opposite-direction port with the existing connection validation and SHALL show a forbidden state with a visible blocked icon and a not-allowed cursor when the port cannot accept the connection.
+
+#### Scenario: Occupied input remains a valid drop target
+
+- **WHEN** the user drags a valid new connection from an output to an input that already has a connection, or from an occupied input to an output that forms a valid replacement
+- **THEN** the occupied input or port is shown as a valid drop target rather than forbidden, and the existing connection is replaced on drop; exact duplicates, kind mismatches, cycles, and same-direction ports remain forbidden
 
 #### Scenario: Incompatible port kind shows forbidden state
 
@@ -815,6 +829,16 @@ The material editor SHALL keep the existing click-to-connect port workflow and t
 
 - **WHEN** the user clicks an output port and then a compatible input port, as before
 - **THEN** the connection is created using the existing click-to-connect workflow and validation messages
+
+#### Scenario: Click-to-connect replaces an existing connection
+
+- **WHEN** the user clicks an output port and then a compatible input port that already has a connection, and the new connection is otherwise valid
+- **THEN** the target input's existing connection is replaced by the new connection and the project is marked dirty through the normal graph edit path
+
+#### Scenario: Invalid click-to-connect leaves the graph unchanged
+
+- **WHEN** the user clicks an output port and then an input port that would create an invalid connection such as an exact duplicate or kind mismatch
+- **THEN** the existing validation error is reported and the existing connection(s), project content, and dirty state remain unchanged
 
 #### Scenario: Sidebar remove still deletes a connection
 
