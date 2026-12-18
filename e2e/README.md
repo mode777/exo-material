@@ -40,7 +40,7 @@ The dedicated pull-request workflow is human-landed under `.github/workflows/` (
 
 The job-level condition skips Playwright without leaving a pending required check when:
 
-- the pull request head branch starts with `factory/impl/issue-` and the event actor is `github-actions[bot]` — the factory build loop runs `scripts/factory/e2e.sh` automatically after deterministic checks pass on a conflict-free branch, retries implementation on failure, and publishes the `Playwright E2E` status only after E2E passes; human updates to factory branches still run this workflow; or
+- the pull request head branch starts with `factory/impl/issue-` and the event actor is `github-actions[bot]` — the factory build loop runs `scripts/factory/e2e.sh` automatically after deterministic checks pass on a conflict-free branch, retries implementation on failure, publishes the `Playwright E2E` status only after E2E passes, and removes the parked bot-triggered workflow run; human updates to factory branches still run this workflow; or
 - the pull request carries the `skip-e2e` label.
 
 Because the skip is a job-level `if`, GitHub reports the required `Playwright E2E` check as successful/skipped rather than pending. Adding or removing `skip-e2e` triggers the `labeled`/`unlabeled` pull request events so the check is re-evaluated. Creating the `skip-e2e` label and requiring the `Playwright E2E` job in branch protection are repository-admin follow-ups.

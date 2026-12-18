@@ -319,6 +319,50 @@ def workflow_run_url() -> str:
     return ""
 
 
+def cleanup_parked_runs() -> None:
+    """Remove bot-triggered PR workflow runs parked for approval.
+
+    GitHub parks pull_request workflow runs triggered by GITHUB_TOKEN in
+    action_required before job conditions are evaluated. The build loop publishes
+    the required check statuses directly, so those runs are redundant.
+    """
+    result = gh(
+        "run",
+        "list",
+        "--repo",
+        REPO,
+        "--branch",
+        BRANCH,
+        "--event",
+        "pull_request",
+        "--limit",
+        "50",
+        "--json",
+        "databaseId,conclusion,workflowName",
+        check=False,
+    )
+    if result.returncode != 0:
+        return
+    try:
+        runs = json.loads(result.stdout or "[]")
+    except ValueError:
+        return
+    for workflow_run in runs:
+        if workflow_run.get("conclusion") != "action_required":
+            continue
+        run_id = workflow_run.get("databaseId")
+        if not run_id:
+            continue
+        log(f"Removing parked workflow run {run_id} ({workflow_run.get('workflowName', 'unknown')})")
+        gh(
+            "api",
+            "-X",
+            "DELETE",
+            f"repos/{REPO}/actions/runs/{run_id}",
+            check=False,
+        )
+
+
 def deterministic_checks() -> tuple[bool, str]:
     result = run(["bash", "scripts/factory/checks.sh"], check=False)
     lines = ["$ bash scripts/factory/checks.sh"]
@@ -701,6 +745,7 @@ def main() -> int:
                         ]
                     ),
                 )
+                cleanup_parked_runs()
                 set_state("review")
                 log("Build and review completed successfully.")
                 return 0
@@ -796,6 +841,7 @@ def main() -> int:
             issue_comment(failure_body)
             if pr_number:
                 pr_comment(pr_number, failure_body)
+            cleanup_parked_runs()
             set_state("blocked")
         except Exception as report_exc:  # pragma: no cover - best effort reporting
             log(f"Could not report failure cleanly: {report_exc}")
