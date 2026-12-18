@@ -13,7 +13,19 @@ When a user opens a `*.material.json` file in Exo, the material editor SHALL mou
 - **THEN** the material editor mounts a frame editor and displays the saved node graph
 
 ### Requirement: Save graph edits
-When the user saves a material project, the material editor SHALL send the current graph through the Exo save handler and reflect the save result in dirty state.
+When the user saves a material project, including with the `Ctrl+S` / `Cmd+S` editor shortcut, the material editor SHALL send the current graph through the Exo save handler and reflect the save result in dirty state. In the ready editor, `Ctrl+S` / `Cmd+S` SHALL request a shell save through `editor.requestSave()` and suppress the browser default save dialog while leaving content transfer and dirty handling on the existing save handler and result path; the shortcut SHALL be a no-op when no editor save capability is available or the session is disposed.
+
+#### Scenario: Save with the keyboard shortcut
+- **WHEN** the ready editor has an editor client with `requestSave` and the user presses `Ctrl+S` or `Cmd+S` without Alt or Shift anywhere in the editor, including in the canvas, a button, an input, or a select
+- **THEN** the editor suppresses the browser default and calls `editor.requestSave()` once, regardless of dirty state or focus target, while save content still transfers only through the existing `onSaveRequest` handler and results are handled through `onSaveResult`
+
+#### Scenario: Shortcut is unavailable or the session is disposed
+- **WHEN** the editor client is absent or lacks `requestSave`, or the session has been disposed, and the user presses `Ctrl+S` or `Cmd+S`
+- **THEN** the editor does not request a save and does not suppress the browser default
+
+#### Scenario: Non-save key combinations
+- **WHEN** the user presses plain `S`, `Ctrl+C`, `Alt+S`, `Ctrl+Alt+S`, or `Ctrl+Shift+S` in the editor
+- **THEN** the editor neither suppresses the default nor requests a save
 
 #### Scenario: Save succeeds
 - **WHEN** the user saves an edited material project and the Exo shell accepts the save

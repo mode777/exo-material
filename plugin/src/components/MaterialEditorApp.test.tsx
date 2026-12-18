@@ -286,6 +286,38 @@ function pickMaterialButton(): HTMLButtonElement {
   return screen.getByRole('button', { name: 'Pick material…' }) as HTMLButtonElement
 }
 
+function makeSaveEditor(options: { withRequestSave?: boolean } = {}) {
+  const listeners = new Map<LocalEventTopic, Set<(event: LocalEvent) => void>>()
+  const requestSave = vi.fn<() => void>()
+  const editor: EditorPanelClient = {
+    instanceId: 'editor-1',
+    capabilities: { localEvents: true, editorContext: true },
+    publishLocal: vi.fn(async (topic: LocalEventTopic) => ({ topic, seq: 1 })),
+    subscribeLocal: vi.fn(async (topic: LocalEventTopic) => ({ topic, seq: 1 })),
+    onLocalEvent: (topic, listener) => {
+      let set = listeners.get(topic)
+      if (!set) {
+        set = new Set()
+        listeners.set(topic, set)
+      }
+      set.add(listener as (event: LocalEvent) => void)
+      return () => set?.delete(listener as (event: LocalEvent) => void)
+    },
+  }
+  if (options.withRequestSave !== false) {
+    editor.requestSave = requestSave
+  }
+  return { editor, requestSave }
+}
+
+function dispatchKey(target: EventTarget, init: KeyboardEventInit): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+  act(() => {
+    target.dispatchEvent(event)
+  })
+  return event
+}
+
 describe('MaterialEditorApp graph editor', () => {
   it('renders a saved graph in the editor frame without an inline sidebar', async () => {
     await renderEditor(makeProject())
@@ -1933,6 +1965,117 @@ describe('MaterialEditorApp canvas viewport', () => {
     fireEvent.mouseUp(window, { clientX: 200, clientY: 150 })
     expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 90, y: 60 })
     expect(session.getState().dirty).toBe(true)
+  })
+})
+
+describe('MaterialEditorApp save shortcut', () => {
+  it('requests a shell save and suppresses the browser default on Ctrl+S for a clean project', async () => {
+    const { editor, requestSave } = makeSaveEditor()
+    const { session } = await renderEditor(makeProject(), editor)
+    expect(session.getState().dirty).toBe(false)
+
+    const event = dispatchKey(window, { key: 's', ctrlKey: true })
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats Cmd+S like Ctrl+S', async () => {
+    const { editor, requestSave } = makeSaveEditor()
+    await renderEditor(makeProject(), editor)
+
+    const event = dispatchKey(window, { key: 's', metaKey: true })
+
+    expect(event.defaultPrevented).toBe(true)
+    expect(requestSave).toHaveBeenCalledTimes(1)
+  })
+
+  it('works from focused inputs, selects, buttons, and the canvas', async () => {
+    const { editor, requestSave } = makeSaveEditor()
+    const project = makeProject()
+    project.nodes.push({
+      id: 'math',
+      type: 'math',
+      x: 300,
+      y: 250,
+      params: { operation: 'multiply' },
+    })
+    await renderEditor(project, editor)
+
+    const card = document.querySelector('[data-node-id="math"]') as HTMLElement
+    const targets: HTMLElement[] = [
+      screen.getByLabelText('Material folder'),
+      within(card).getByLabelText('Operation'),
+      screen.getByRole('button', { name: 'Pan tool' }),
+      document.querySelector('.graph-canvas') as HTMLElement,
+    ]
+
+    for (const target of targets) {
+      target.focus()
+      const event = dispatchKey(target, { key: 's', ctrlKey: true })
+      expect(event.defaultPrevented).toBe(true)
+    }
+    expect(requestSave).toHaveBeenCalledTimes(targets.length)
+  })
+
+  it('ignores key combinations that are not the save shortcut', async () => {
+    const { editor, requestSave } = makeSaveEditor()
+    await renderEditor(makeProject(), editor)
+
+    const nonSaveCombinations: KeyboardEventInit[] = [
+      { key: 's' },
+      { key: 'c', ctrlKey: true },
+      { key: 's', altKey: true },
+      { key: 's', ctrlKey: true, altKey: true },
+      { key: 's', ctrlKey: true, shiftKey: true },
+    ]
+
+    for (const init of nonSaveCombinations) {
+      const event = dispatchKey(window, init)
+      expect(event.defaultPrevented).toBe(false)
+    }
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when no editor or no requestSave is available', async () => {
+    const withoutEditor = await renderEditor(makeProject())
+    const noEditorEvent = dispatchKey(window, { key: 's', ctrlKey: true })
+    expect(noEditorEvent.defaultPrevented).toBe(false)
+    withoutEditor.unmount()
+
+    const { editor, requestSave } = makeSaveEditor({ withRequestSave: false })
+    await renderEditor(makeProject(), editor)
+    const noRequestSaveEvent = dispatchKey(window, { key: 's', ctrlKey: true })
+    expect(noRequestSaveEvent.defaultPrevented).toBe(false)
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('does nothing once the session is disposed', async () => {
+    const { editor, requestSave } = makeSaveEditor()
+    const { bridge } = await renderEditor(makeProject(), editor)
+
+    act(() => bridge.emitDispose('closed'))
+
+    const event = dispatchKey(window, { key: 's', ctrlKey: true })
+    expect(event.defaultPrevented).toBe(false)
+    expect(requestSave).not.toHaveBeenCalled()
+  })
+
+  it('keeps sending content through the save handler and keeps dirty state on failure', async () => {
+    const { editor, requestSave } = makeSaveEditor()
+    const { bridge, session } = await renderEditor('', editor)
+    fireEvent.click(screen.getByRole('button', { name: 'Generator' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Noise' }))
+    expect(session.getState().dirty).toBe(true)
+
+    dispatchKey(window, { key: 's', ctrlKey: true })
+    expect(requestSave).toHaveBeenCalledTimes(1)
+    const saveContent = await bridge.emitSaveRequest()
+    expect('text' in saveContent && saveContent.text).toContain('"noise"')
+
+    act(() => bridge.emitSaveResult({ ok: false, code: 'conflict', message: 'File changed on disk' }))
+    expect(session.getState().dirty).toBe(true)
+    expect(session.getState().error).toContain('conflict')
   })
 })
 

@@ -73,6 +73,21 @@ function MaterialEditor({
     }
   }, [project, selectedNodeId])
 
+  useEffect(() => {
+    if (state.status === 'disposed') return
+    if (!editor || typeof editor.requestSave !== 'function') return
+    const requestSave = editor.requestSave
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return
+      if (event.altKey || event.shiftKey) return
+      if (event.key.toLowerCase() !== 's') return
+      event.preventDefault()
+      requestSave.call(editor)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [editor, state.status])
+
   const updateProject = (next: MaterialProject) => {
     const text = serializeProject(next)
     lastSerialized.current = text

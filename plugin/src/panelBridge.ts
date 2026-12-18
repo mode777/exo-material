@@ -111,6 +111,7 @@ export interface EditorPanelClient {
     listener: (event: LocalEvent<T>) => void,
   ): () => void
   requestPanel?(panel: string, action: PanelAction): Promise<PanelResult>
+  requestSave?(): void
   subscribe?(topic: 'editor/active'): Promise<unknown>
   unsubscribe?(topic: 'editor/active'): void
   onEvent?(
