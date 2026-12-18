@@ -163,6 +163,16 @@ describe('mix node', () => {
     }
   })
 
+  it('uses the Blender/W3C soft-light branch for low backdrop values', () => {
+    const wgsl = shader({ dataType: 'color', blendType: 'soft-light' }).fragmentBody
+    expect(wgsl).toContain(
+      'let d = select(sqrt(a), ((16.0 * a - 12.0) * a + 4.0) * a, a <= vec3<f32>(0.25));',
+    )
+    expect(wgsl).toContain(
+      'let soft = select(a + (2.0 * b - 1.0) * (d - a), a - (1.0 - 2.0 * b) * a * (1.0 - a), b <= vec3<f32>(0.5));',
+    )
+  })
+
   it('applies clampFactor and clampResult independently', () => {
     const factorOff = shader({ clampFactor: 'off' }).fragmentBody
     expect(factorOff).toContain('let k = factor;')

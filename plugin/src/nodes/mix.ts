@@ -135,7 +135,7 @@ function blendLines(blendType: string): { helpers: string; lines: string[] } {
       return {
         helpers: '',
         lines: [
-          'let d = select(((16.0 * a - 12.0) * a + 4.0) * a, sqrt(a), a <= vec3<f32>(0.25));',
+          'let d = select(sqrt(a), ((16.0 * a - 12.0) * a + 4.0) * a, a <= vec3<f32>(0.25));',
           'let soft = select(a + (2.0 * b - 1.0) * (d - a), a - (1.0 - 2.0 * b) * a * (1.0 - a), b <= vec3<f32>(0.5));',
           'let blended = mix(a, soft, k);',
         ],

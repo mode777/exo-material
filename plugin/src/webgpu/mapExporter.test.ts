@@ -42,6 +42,7 @@ function project(nodes: GraphNode[], connections: GraphConnection[]): MaterialPr
 }
 
 function fakeExportGpu() {
+  const shaderModules: string[] = []
   const device = {
     createSampler: vi.fn(() => ({})),
     createTexture: vi.fn(() => ({ createView: vi.fn(() => ({})), destroy: vi.fn() })),
@@ -56,7 +57,10 @@ function fakeExportGpu() {
         getMappedRange: vi.fn(() => data.buffer),
       }
     }),
-    createShaderModule: vi.fn(() => ({})),
+    createShaderModule: vi.fn((descriptor: { code: string }) => {
+      shaderModules.push(descriptor.code)
+      return {}
+    }),
     createRenderPipelineAsync: vi.fn(async () => ({
       getBindGroupLayout: vi.fn(() => ({})),
     })),
@@ -83,7 +87,7 @@ function fakeExportGpu() {
       requestDevice: vi.fn(async () => device),
     })),
   } as unknown as GPU
-  return gpu
+  return { gpu, device, shaderModules }
 }
 
 function fakeGpu(adapter: unknown) {
@@ -181,7 +185,7 @@ describe('WebGpuExportRenderer', () => {
       expect(materialPlan.plan.steps).toEqual(directPlan.plan.steps)
     }
 
-    const renderer = await WebGpuExportRenderer.create({ gpu: fakeExportGpu() })
+    const renderer = await WebGpuExportRenderer.create({ gpu: fakeExportGpu().gpu })
     const directBase = await renderer.renderMapPixels(direct, 'baseColor', 2, null)
     const materialBase = await renderer.renderMapPixels(material, 'baseColor', 2, null)
     expect(materialBase).toEqual(directBase)
@@ -236,7 +240,7 @@ describe('WebGpuExportRenderer', () => {
         bytes: new ArrayBuffer(0),
       })),
     }
-    const renderer = await WebGpuExportRenderer.create({ gpu: fakeExportGpu() })
+    const renderer = await WebGpuExportRenderer.create({ gpu: fakeExportGpu().gpu })
     const missingBase = await renderer.renderMapPixels(graph, 'baseColor', 2, workspace)
     expect(missingBase.ok).toBe(false)
     if (!missingBase.ok) {
@@ -247,6 +251,63 @@ describe('WebGpuExportRenderer', () => {
     if (missingOptional.ok) {
       expect([...missingOptional.pixels.slice(0, 4)]).toEqual([128, 128, 128, 255])
     }
+    renderer.dispose()
+  })
+
+  it('compiles distinct Mix export pipelines when parameters or Factor connectivity change', async () => {
+    vi.stubGlobal('GPUTextureUsage', {
+      COPY_SRC: 1,
+      COPY_DST: 2,
+      TEXTURE_BINDING: 4,
+      RENDER_ATTACHMENT: 16,
+    })
+    vi.stubGlobal('GPUBufferUsage', {
+      MAP_READ: 1,
+      COPY_DST: 8,
+      UNIFORM: 64,
+    })
+    vi.stubGlobal('GPUMapMode', { READ: 1, WRITE: 2 })
+
+    const fake = fakeExportGpu()
+    const renderer = await WebGpuExportRenderer.create({ gpu: fake.gpu })
+    const mixGraph = (blendType: string, factorConnected: boolean) =>
+      project(
+        [
+          node('grad', 'gradient'),
+          node('ramp', 'color-ramp'),
+          node('mix', 'mix', { blendType }),
+          node('out', 'material-output'),
+        ],
+        [
+          connect('c1', 'grad', 'out', 'ramp', 'in'),
+          connect('c2', 'ramp', 'out', 'mix', 'a'),
+          connect('c3', 'ramp', 'out', 'mix', 'b'),
+          ...(factorConnected ? [connect('c4', 'grad', 'out', 'mix', 'factor')] : []),
+          connect('c5', 'mix', 'out', 'out', 'baseColor'),
+        ],
+      )
+
+    const first = await renderer.renderMapPixels(mixGraph('multiply', false), 'baseColor', 2, null)
+    expect(first.ok).toBe(true)
+    const pipelinesAfterFirst = fake.device.createRenderPipelineAsync.mock.calls.length
+    const modulesAfterFirst = fake.shaderModules.length
+    expect(fake.shaderModules.some((code) => code.includes('mix(a, a * b, k)'))).toBe(true)
+
+    const changed = await renderer.renderMapPixels(mixGraph('screen', false), 'baseColor', 2, null)
+    expect(changed.ok).toBe(true)
+    expect(fake.device.createRenderPipelineAsync).toHaveBeenCalledTimes(pipelinesAfterFirst + 1)
+    expect(fake.shaderModules.length).toBe(modulesAfterFirst + 1)
+    expect(fake.shaderModules.slice(modulesAfterFirst)).toEqual([
+      expect.stringContaining('let screened ='),
+    ])
+
+    const connected = await renderer.renderMapPixels(mixGraph('screen', true), 'baseColor', 2, null)
+    expect(connected.ok).toBe(true)
+    expect(fake.device.createRenderPipelineAsync).toHaveBeenCalledTimes(pipelinesAfterFirst + 2)
+    expect(fake.shaderModules.length).toBe(modulesAfterFirst + 2)
+    expect(fake.shaderModules.slice(modulesAfterFirst + 1)).toEqual([
+      expect.stringContaining('let factor = textureSampleLevel(tex2, samp, uv, 0.0).r;'),
+    ])
     renderer.dispose()
   })
 })

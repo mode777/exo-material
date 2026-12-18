@@ -404,6 +404,44 @@ describe('NodePreviewRenderer', () => {
     renderer.dispose()
   })
 
+  it('compiles distinct Mix pipelines when parameters or Factor connectivity change', async () => {
+    const fake = createFakeGpu()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const mixGraph = (blendType: string, factorConnected: boolean) =>
+      project(
+        [node('grad', 'gradient'), node('ramp', 'color-ramp'), node('mix', 'mix', { blendType })],
+        [
+          connect('c1', 'grad', 'out', 'ramp', 'in'),
+          connect('c2', 'ramp', 'out', 'mix', 'a'),
+          connect('c3', 'ramp', 'out', 'mix', 'b'),
+          ...(factorConnected ? [connect('c4', 'grad', 'out', 'mix', 'factor')] : []),
+        ],
+      )
+
+    const first = await renderer.renderNodePreview(mixGraph('multiply', false), 'mix')
+    expect(first.ok).toBe(true)
+    const pipelinesAfterFirst = fake.createRenderPipelineAsync.mock.calls.length
+    const modulesAfterFirst = fake.shaderModules.length
+    expect(fake.shaderModules.some((code) => code.includes('mix(a, a * b, k)'))).toBe(true)
+
+    const changed = await renderer.renderNodePreview(mixGraph('screen', false), 'mix')
+    expect(changed.ok).toBe(true)
+    expect(fake.createRenderPipelineAsync).toHaveBeenCalledTimes(pipelinesAfterFirst + 1)
+    expect(fake.shaderModules.length).toBe(modulesAfterFirst + 1)
+    expect(fake.shaderModules.slice(modulesAfterFirst)).toEqual([
+      expect.stringContaining('let screened ='),
+    ])
+
+    const connected = await renderer.renderNodePreview(mixGraph('screen', true), 'mix')
+    expect(connected.ok).toBe(true)
+    expect(fake.createRenderPipelineAsync).toHaveBeenCalledTimes(pipelinesAfterFirst + 2)
+    expect(fake.shaderModules.length).toBe(modulesAfterFirst + 2)
+    expect(fake.shaderModules.slice(modulesAfterFirst + 1)).toEqual([
+      expect.stringContaining('let factor = textureSampleLevel(tex2, samp, uv, 0.0).r;'),
+    ])
+    renderer.dispose()
+  })
+
   it('maps plan, adapter, device, pipeline, and source failures to structured results', async () => {
     const noGpu = new NodePreviewRenderer({ gpu: null })
     const noGpuResult = await noGpu.renderNodePreview(project([node('noise', 'noise')]), 'noise')

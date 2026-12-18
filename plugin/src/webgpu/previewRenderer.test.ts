@@ -34,6 +34,65 @@ function fakeCanvas(): HTMLCanvasElement {
   } as unknown as HTMLCanvasElement
 }
 
+function fakePreviewGpu() {
+  const writeTexture = vi.fn()
+  const submit = vi.fn()
+  const createBindGroup = vi.fn((descriptor: unknown) => descriptor)
+  const pipeline = { getBindGroupLayout: vi.fn(() => ({})) }
+  const shaderModules: string[] = []
+  const createRenderPipelineAsync = vi.fn(async () => pipeline)
+  const device = {
+    createBuffer: vi.fn((descriptor: unknown) => ({ descriptor, destroy: vi.fn() })),
+    createSampler: vi.fn(() => ({})),
+    createTexture: vi.fn(() => ({
+      createView: vi.fn(() => ({})),
+      destroy: vi.fn(),
+    })),
+    queue: { writeTexture, writeBuffer: vi.fn(), submit },
+    createShaderModule: vi.fn((descriptor: { code: string }) => {
+      shaderModules.push(descriptor.code)
+      return {}
+    }),
+    createRenderPipelineAsync,
+    createCommandEncoder: vi.fn(() => ({
+      beginRenderPass: vi.fn(() => ({
+        setPipeline: vi.fn(),
+        setBindGroup: vi.fn(),
+        draw: vi.fn(),
+        end: vi.fn(),
+      })),
+      finish: vi.fn(() => ({})),
+    })),
+    createBindGroup,
+  }
+  const context = {
+    configure: vi.fn(),
+    unconfigure: vi.fn(),
+    getCurrentTexture: vi.fn(() => ({ createView: vi.fn(() => ({})) })),
+  }
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: vi.fn(() => context),
+  } as unknown as HTMLCanvasElement
+  const gpu = {
+    requestAdapter: vi.fn(async () => ({
+      requestDevice: vi.fn(async () => device),
+    })),
+    getPreferredCanvasFormat: vi.fn(() => 'bgra8unorm'),
+  } as unknown as GPU
+  return {
+    canvas,
+    gpu,
+    device,
+    writeTexture,
+    submit,
+    createBindGroup,
+    shaderModules,
+    createRenderPipelineAsync,
+  }
+}
+
 describe('WebGpuPreviewRenderer device setup', () => {
   it('fails with an actionable message when WebGPU is unavailable', async () => {
     await expect(WebGpuPreviewRenderer.create(fakeCanvas(), { gpu: null })).rejects.toThrow(
@@ -69,47 +128,7 @@ describe('WebGpuPreviewRenderer device setup', () => {
       COPY_DST: 2,
       RENDER_ATTACHMENT: 4,
     })
-    const writeTexture = vi.fn()
-    const submit = vi.fn()
-    const createBindGroup = vi.fn((descriptor: unknown) => descriptor)
-    const pipeline = { getBindGroupLayout: vi.fn(() => ({})) }
-    const device = {
-      createBuffer: vi.fn((descriptor: unknown) => ({ descriptor, destroy: vi.fn() })),
-      createSampler: vi.fn(() => ({})),
-      createTexture: vi.fn(() => ({
-        createView: vi.fn(() => ({})),
-        destroy: vi.fn(),
-      })),
-      queue: { writeTexture, submit },
-      createShaderModule: vi.fn(() => ({})),
-      createRenderPipelineAsync: vi.fn(async () => pipeline),
-      createCommandEncoder: vi.fn(() => ({
-        beginRenderPass: vi.fn(() => ({
-          setPipeline: vi.fn(),
-          setBindGroup: vi.fn(),
-          draw: vi.fn(),
-          end: vi.fn(),
-        })),
-        finish: vi.fn(() => ({})),
-      })),
-      createBindGroup,
-    }
-    const context = {
-      configure: vi.fn(),
-      unconfigure: vi.fn(),
-      getCurrentTexture: vi.fn(() => ({ createView: vi.fn(() => ({})) })),
-    }
-    const canvas = {
-      width: 0,
-      height: 0,
-      getContext: vi.fn(() => context),
-    } as unknown as HTMLCanvasElement
-    const gpu = {
-      requestAdapter: vi.fn(async () => ({
-        requestDevice: vi.fn(async () => device),
-      })),
-      getPreferredCanvasFormat: vi.fn(() => 'bgra8unorm'),
-    } as unknown as GPU
+    const { canvas, gpu, writeTexture, submit, createBindGroup } = fakePreviewGpu()
 
     const renderer = await WebGpuPreviewRenderer.create(canvas, { gpu })
     const project: MaterialProject = {
@@ -133,6 +152,79 @@ describe('WebGpuPreviewRenderer device setup', () => {
     expect(solidPixels).toContainEqual([128, 128, 128, 255])
     expect(createBindGroup).toHaveBeenCalledTimes(1)
     expect(submit).toHaveBeenCalledTimes(1)
+    renderer.dispose()
+  })
+
+  it('reuses preview pipelines for identical Mix shaders and compiles changed Mix variants', async () => {
+    vi.stubGlobal('GPUTextureUsage', {
+      TEXTURE_BINDING: 1,
+      COPY_DST: 2,
+      RENDER_ATTACHMENT: 4,
+    })
+    const { canvas, gpu, shaderModules, createRenderPipelineAsync } = fakePreviewGpu()
+    const renderer = await WebGpuPreviewRenderer.create(canvas, { gpu })
+    const mixProject = (blendType: string, factorConnected: boolean): MaterialProject => ({
+      schemaVersion: 1,
+      nodes: [
+        { id: 'grad', type: 'gradient', x: 0, y: 0, params: { angle: 0, scale: 1 } },
+        {
+          id: 'ramp',
+          type: 'color-ramp',
+          x: 150,
+          y: 0,
+          params: { low: '#000000', high: '#ffffff', midpoint: 0.5 },
+        },
+        {
+          id: 'mix',
+          type: 'mix',
+          x: 300,
+          y: 0,
+          params: { dataType: 'color', blendType, clampFactor: 'on', clampResult: 'off' },
+        },
+        { id: 'out', type: 'material-output', x: 450, y: 0, params: {} },
+      ],
+      connections: [
+        { id: 'c1', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'ramp', portId: 'in' } },
+        { id: 'c2', from: { nodeId: 'ramp', portId: 'out' }, to: { nodeId: 'mix', portId: 'a' } },
+        { id: 'c3', from: { nodeId: 'ramp', portId: 'out' }, to: { nodeId: 'mix', portId: 'b' } },
+        ...(factorConnected
+          ? [
+              {
+                id: 'c4',
+                from: { nodeId: 'grad', portId: 'out' },
+                to: { nodeId: 'mix', portId: 'factor' },
+              },
+            ]
+          : []),
+        { id: 'c5', from: { nodeId: 'mix', portId: 'out' }, to: { nodeId: 'out', portId: 'baseColor' } },
+      ],
+      exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+    })
+
+    const first = await renderer.renderProject(mixProject('multiply', false), 'baseColor')
+    expect(first).toEqual({ ok: true })
+    const pipelinesAfterFirst = createRenderPipelineAsync.mock.calls.length
+    const modulesAfterFirst = shaderModules.length
+    expect(shaderModules.some((code) => code.includes('mix(a, a * b, k)'))).toBe(true)
+
+    const repeat = await renderer.renderProject(mixProject('multiply', false), 'baseColor')
+    expect(repeat).toEqual({ ok: true })
+    expect(createRenderPipelineAsync).toHaveBeenCalledTimes(pipelinesAfterFirst)
+    expect(shaderModules.length).toBe(modulesAfterFirst)
+
+    const changed = await renderer.renderProject(mixProject('screen', false), 'baseColor')
+    expect(changed).toEqual({ ok: true })
+    expect(createRenderPipelineAsync).toHaveBeenCalledTimes(pipelinesAfterFirst + 1)
+    expect(shaderModules.slice(modulesAfterFirst)).toEqual([
+      expect.stringContaining('let screened ='),
+    ])
+
+    const connected = await renderer.renderProject(mixProject('screen', true), 'baseColor')
+    expect(connected).toEqual({ ok: true })
+    expect(createRenderPipelineAsync).toHaveBeenCalledTimes(pipelinesAfterFirst + 2)
+    expect(shaderModules.slice(modulesAfterFirst + 1)).toEqual([
+      expect.stringContaining('let factor = textureSampleLevel(tex2, samp, uv, 0.0).r;'),
+    ])
     renderer.dispose()
   })
 })

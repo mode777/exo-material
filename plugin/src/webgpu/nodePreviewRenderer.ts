@@ -6,7 +6,7 @@ import {
   resolveStepImageSource,
   type MaterialSourceCache,
 } from './materialStepSource'
-import { generateNodeShader, generateSourceShader } from './shaderGen'
+import { generateNodeShader, generateSourceShader, shaderPipelineCacheKey } from './shaderGen'
 import {
   imageMimeType,
   type ImageChannel,
@@ -446,7 +446,7 @@ export class NodePreviewRenderer implements NodePreviewEngine {
     step: PreviewStep,
     shader: ReturnType<typeof generateNodeShader>,
   ): Promise<GPURenderPipeline> {
-    const key = `${step.nodeType}:${step.portId}:${shader.inputs.length}`
+    const key = shaderPipelineCacheKey(step, shader)
     const cached = this.pipelines.get(key)
     if (cached) return cached
     const created = (async () => {
