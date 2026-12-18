@@ -25,6 +25,8 @@ const RULES: ArchitectureRules = {
     'math',
     'channel-split',
     'channel-merge',
+    'compose-material',
+    'decompose-material',
     'material-output',
   ],
   nodeImportAllowlist: [
@@ -183,6 +185,9 @@ describe('architecture documentation', () => {
       'exportSuffix',
       'pbrChannel',
       'paramActions',
+      'materialChannels',
+      'materialSource',
+      'Material port and channel contract',
     ]) {
       expect(docs.toLowerCase()).toContain(topic.toLowerCase())
     }

@@ -10,6 +10,7 @@ import type {
   PbrChannel,
   OutputNodeCapability,
   ParamActionMetadata,
+  MaterialChannelBindings,
 } from '../graph/types'
 
 export type {
@@ -24,6 +25,7 @@ export type {
   PbrChannel,
   OutputNodeCapability,
   ParamActionMetadata,
+  MaterialChannelBindings,
 }
 
 export type ImageChannel = 'r' | 'g' | 'b' | 'a'
@@ -32,6 +34,8 @@ export interface ResolvedImageSource {
   path: string
   channel?: ImageChannel
 }
+
+export type MaterialSourceMap = Partial<Record<PbrChannel, ResolvedImageSource>>
 
 export interface WorkspaceTextReader {
   readText(path: string): Promise<{ path: string; version: string; text: string }>
@@ -60,6 +64,17 @@ export interface NodeSourceContext {
 export type NodeSourceHook = (
   context: NodeSourceContext,
 ) => Promise<ResolvedImageSource> | ResolvedImageSource
+
+export interface NodeMaterialSourceContext {
+  nodeId: string
+  portId: string
+  params: ParamValues
+  workspace: WorkspaceTextReader | null
+}
+
+export type NodeMaterialSourceHook = (
+  context: NodeMaterialSourceContext,
+) => Promise<MaterialSourceMap> | MaterialSourceMap
 
 export type WorkspaceFilePickerOptions = {
   multiple?: boolean
@@ -91,5 +106,6 @@ export interface NodeRegistration {
   definition: NodeDefinition
   shader?: NodeShaderHook
   source?: NodeSourceHook
+  materialSource?: NodeMaterialSourceHook
   paramActions?: Record<string, ParamActionHandler>
 }

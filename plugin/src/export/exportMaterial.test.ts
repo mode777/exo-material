@@ -258,4 +258,71 @@ describe('exportMaterialProject', () => {
     }
     expect(writer.writeFile).toHaveBeenCalledTimes(7)
   })
+
+  it('exports the same maps, filenames and metadata for material-connected and direct graphs', async () => {
+    const direct: MaterialProject = {
+      schemaVersion: 1,
+      nodes: [
+        node('out', 'material-output'),
+        node('grad', 'gradient'),
+        node('ramp', 'color-ramp'),
+      ],
+      connections: [
+        connect('c1', 'grad', 'out', 'ramp', 'in'),
+        connect('c2', 'ramp', 'out', 'out', 'baseColor'),
+        connect('c3', 'grad', 'out', 'out', 'roughness'),
+      ],
+      exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.75 },
+    }
+    const material: MaterialProject = {
+      schemaVersion: 1,
+      nodes: [
+        node('out', 'material-output'),
+        node('grad', 'gradient'),
+        node('ramp', 'color-ramp'),
+        node('compose', 'compose-material'),
+      ],
+      connections: [
+        connect('c1', 'grad', 'out', 'ramp', 'in'),
+        connect('c2', 'ramp', 'out', 'compose', 'baseColor'),
+        connect('c3', 'grad', 'out', 'compose', 'roughness'),
+        connect('c4', 'compose', 'material', 'out', 'material'),
+      ],
+      exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.75 },
+    }
+    const directSetup = setup()
+    const materialSetup = setup()
+    const directResult = await exportMaterialProject({
+      project: direct,
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer: directSetup.writer,
+      renderer: directSetup.renderer,
+      encodeImage: directSetup.encodeImage,
+    })
+    const materialResult = await exportMaterialProject({
+      project: material,
+      projectPath: '/materials/rock.material.json',
+      workspace,
+      writer: materialSetup.writer,
+      renderer: materialSetup.renderer,
+      encodeImage: materialSetup.encodeImage,
+    })
+    expect(directResult.ok).toBe(true)
+    expect(materialResult.ok).toBe(true)
+    if (!directResult.ok || !materialResult.ok) return
+    expect(materialResult.files).toEqual(directResult.files)
+    expect(materialSetup.renderMapPixels.mock.calls.map((call) => call[1])).toEqual(
+      directSetup.renderMapPixels.mock.calls.map((call) => call[1]),
+    )
+    const directMetadata = JSON.parse(
+      new TextDecoder().decode(directSetup.writer.writeFile.mock.calls[6][1]),
+    ) as Record<string, unknown>
+    const materialMetadata = JSON.parse(
+      new TextDecoder().decode(materialSetup.writer.writeFile.mock.calls[6][1]),
+    ) as Record<string, unknown>
+    delete directMetadata.savedAt
+    delete materialMetadata.savedAt
+    expect(materialMetadata).toEqual(directMetadata)
+  })
 })

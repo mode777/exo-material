@@ -3,13 +3,14 @@ import {
   findOutputNode,
   getOutputNodeDefinition,
   getOutputNodeDefinitionForProject,
+  getOutputSlots,
 } from '../framework/outputNode'
+import { resolveOutputSlotProduction } from '../framework/materialChannels'
 import { validateProject } from '../graph/validate'
 import type { ExportResolution, MaterialProject, PbrChannel } from '../graph/types'
 import {
   buildPreviewPlan,
-  getMaterialOutputConnection,
-  textureKey,
+  stepTextureKey,
   type PreviewStep,
 } from './graphPlan'
 
@@ -76,11 +77,16 @@ export function buildSpherePlan(
     }
   }
   const outputDefinition = getOutputNodeDefinitionForProject(project)
-  const slots = (outputDefinition?.inputs ?? []).filter(
-    (port) =>
-      isSphereChannel(port.pbrChannel) &&
-      getMaterialOutputConnection(project, port.id, outputNode),
-  )
+  const slots = getOutputSlots(outputDefinition).filter((port) => {
+    if (!isSphereChannel(port.pbrChannel)) return false
+    const production = resolveOutputSlotProduction(project, outputNode, port)
+    if (production.status === 'direct') return true
+    if (production.status === 'material-connection') {
+      if (production.resolution.status !== 'missing') return true
+      return !port.optional
+    }
+    return false
+  })
   if (slots.length === 0) {
     return {
       ok: false,
@@ -100,7 +106,7 @@ export function buildSpherePlan(
     if (!result.plan.outputTextureKey) continue
     maps[role] = result.plan.outputTextureKey
     for (const step of result.plan.steps) {
-      const key = textureKey(step.nodeId, step.portId)
+      const key = stepTextureKey(step)
       if (seen.has(key)) continue
       seen.add(key)
       steps.push(step)

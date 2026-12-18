@@ -352,7 +352,7 @@ describe('MaterialEditorApp graph editor', () => {
     await renderEditor(makeProject())
     expect(screen.queryByLabelText('Node type to add')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Add node' })).toBeNull()
-    for (const name of ['Generator', 'Input', 'Filter', 'Blend', 'Ramp', 'Math', 'Channel', 'Output']) {
+    for (const name of ['Generator', 'Input', 'Filter', 'Blend', 'Ramp', 'Math', 'Channel', 'Material', 'Output']) {
       const button = screen.getByRole('button', { name })
       expect(button.getAttribute('aria-expanded')).toBe('false')
       expect(button.getAttribute('aria-controls')).toBeTruthy()
@@ -368,6 +368,28 @@ describe('MaterialEditorApp graph editor', () => {
       'Material Input',
     ])
     expect(screen.queryByRole('button', { name: 'Noise' })).toBeNull()
+  })
+
+  it('opens the Material category menu and adds a material node from the keyboard', async () => {
+    const user = userEvent.setup()
+    const { session } = await renderEditor(makeProject())
+    const trigger = screen.getByRole('button', { name: 'Material' })
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    const menu = screen.getByRole('group', { name: 'Material' })
+    expect(within(menu).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Compose Material',
+      'Decompose Material',
+    ])
+    await user.tab()
+    const compose = screen.getByRole('button', { name: 'Compose Material' })
+    expect(document.activeElement).toBe(compose)
+    await user.keyboard('{Enter}')
+    expect(screen.queryByRole('group', { name: 'Material' })).toBeNull()
+    const project = projectFromSession(session)
+    expect(project.schemaVersion).toBe(1)
+    expect(project.nodes.some((node) => node.type === 'compose-material')).toBe(true)
+    expect(session.getState().dirty).toBe(true)
   })
 
   it('switches between category menus so only one is open at a time', async () => {

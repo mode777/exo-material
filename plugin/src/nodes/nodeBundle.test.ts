@@ -80,6 +80,7 @@ const EXPECTED_DEFINITIONS: NodeDefinition[] = [
       { id: 'metalness', label: 'Metalness', kind: 'gray' },
       { id: 'ao', label: 'AO', kind: 'gray' },
       { id: 'height', label: 'Height', kind: 'gray' },
+      { id: 'material', label: 'Material', kind: 'material' },
     ],
     params: [
       {
@@ -198,6 +199,66 @@ const EXPECTED_DEFINITIONS: NodeDefinition[] = [
     params: [],
   },
   {
+    type: 'compose-material',
+    label: 'Compose Material',
+    category: 'material',
+    description: 'Bundles PBR map inputs into one material channel.',
+    inputs: [
+      { id: 'baseColor', label: 'Base Color / Diffuse', kind: 'color' },
+      { id: 'normal', label: 'Normal (OpenGL)', kind: 'normal', optional: true },
+      { id: 'roughness', label: 'Roughness', kind: 'gray', optional: true },
+      { id: 'metalness', label: 'Metalness', kind: 'gray', optional: true },
+      { id: 'ao', label: 'AO', kind: 'gray', optional: true },
+      { id: 'height', label: 'Height / Displacement', kind: 'gray', optional: true },
+    ],
+    outputs: [
+      {
+        id: 'material',
+        label: 'Material',
+        kind: 'material',
+        materialChannels: {
+          baseColor: 'baseColor',
+          normal: 'normal',
+          roughness: 'roughness',
+          metalness: 'metalness',
+          ao: 'ao',
+          height: 'height',
+        },
+      },
+    ],
+    params: [],
+  },
+  {
+    type: 'decompose-material',
+    label: 'Decompose Material',
+    category: 'material',
+    description: 'Unbundles a material channel into individual PBR maps.',
+    inputs: [
+      {
+        id: 'material',
+        label: 'Material',
+        kind: 'material',
+        materialChannels: {
+          baseColor: 'diffuse',
+          normal: 'normal',
+          roughness: 'roughness',
+          metalness: 'metalness',
+          ao: 'ao',
+          height: 'height',
+        },
+      },
+    ],
+    outputs: [
+      { id: 'diffuse', label: 'Diffuse', kind: 'color' },
+      { id: 'normal', label: 'Normal', kind: 'normal' },
+      { id: 'roughness', label: 'Roughness', kind: 'gray' },
+      { id: 'metalness', label: 'Metalness', kind: 'gray' },
+      { id: 'ao', label: 'AO', kind: 'gray' },
+      { id: 'height', label: 'Height', kind: 'gray' },
+    ],
+    params: [],
+  },
+  {
     type: 'material-output',
     label: 'Material Output',
     category: 'output',
@@ -256,6 +317,20 @@ const EXPECTED_DEFINITIONS: NodeDefinition[] = [
         exportSuffix: 'disp',
         pbrChannel: 'height',
       },
+      {
+        id: 'material',
+        label: 'Material',
+        kind: 'material',
+        optional: true,
+        materialChannels: {
+          baseColor: 'baseColor',
+          normal: 'normal',
+          roughness: 'roughness',
+          metalness: 'metalness',
+          ao: 'ao',
+          height: 'height',
+        },
+      },
     ],
     outputs: [],
     params: [],
@@ -298,7 +373,12 @@ describe('built-in node bundle', () => {
     }
     expect(getNodeRegistration('image')?.source).toBeTypeOf('function')
     expect(getNodeRegistration('material')?.source).toBeTypeOf('function')
+    expect(getNodeRegistration('material')?.materialSource).toBeTypeOf('function')
     expect(getNodeRegistration('material')?.paramActions?.folder).toBeTypeOf('function')
+    expect(getNodeRegistration('compose-material')?.shader).toBeUndefined()
+    expect(getNodeRegistration('compose-material')?.source).toBeUndefined()
+    expect(getNodeRegistration('decompose-material')?.shader).toBeUndefined()
+    expect(getNodeRegistration('decompose-material')?.source).toBeUndefined()
     expect(getNodeRegistration('material-output')?.shader).toBeUndefined()
     expect(getNodeRegistration('material-output')?.source).toBeUndefined()
   })

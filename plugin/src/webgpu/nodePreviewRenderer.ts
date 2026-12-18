@@ -1,8 +1,11 @@
-import { getNodeRegistration } from '../framework/nodeRegistry'
 import type { MaterialProject } from '../graph/types'
-import type { PreviewStep } from './graphPlan'
+import { stepTextureKey, type PreviewStep } from './graphPlan'
 import { composeNodePreviewImages } from './nodePreviewComposite'
 import { NODE_PREVIEW_SIZE, buildNodePreviewPlan } from './nodePreviewPlan'
+import {
+  resolveStepImageSource,
+  type MaterialSourceCache,
+} from './materialStepSource'
 import { generateNodeShader, generateSourceShader } from './shaderGen'
 import {
   imageMimeType,
@@ -213,6 +216,8 @@ export class NodePreviewRenderer implements NodePreviewEngine {
     const transientBuffers: GPUBuffer[] = []
     try {
       const renderEncoder = device.createCommandEncoder()
+      const sourceCache: MaterialSourceCache = new Map()
+      const missingTextures = new Map<string, string>()
       for (const step of plan.steps) {
         await this.renderStep(
           device,
@@ -224,6 +229,8 @@ export class NodePreviewRenderer implements NodePreviewEngine {
           transientBuffers,
           sampler,
           fallbackView,
+          sourceCache,
+          missingTextures,
         )
       }
       device.queue.submit([renderEncoder.finish()])
@@ -234,7 +241,12 @@ export class NodePreviewRenderer implements NodePreviewEngine {
       const copyEncoder = device.createCommandEncoder()
       for (const output of plan.outputs) {
         const texture = stepTextures.get(output.textureKey)
-        if (!texture) throw new Error('Node preview output texture was not produced.')
+        if (!texture) {
+          const missingMessage = missingTextures.get(output.textureKey)
+          throw new Error(
+            missingMessage ?? 'Node preview output texture was not produced.',
+          )
+        }
         const buffer = device.createBuffer({
           size: bytesPerRow * size,
           usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
@@ -277,15 +289,16 @@ export class NodePreviewRenderer implements NodePreviewEngine {
     transientBuffers: GPUBuffer[],
     sampler: GPUSampler,
     fallbackView: GPUTextureView,
+    sourceCache: MaterialSourceCache,
+    missingTextures: Map<string, string>,
   ): Promise<void> {
-    const registration = getNodeRegistration(step.nodeType)
-    if (registration?.source) {
-      const source = await registration.source({
-        nodeId: step.nodeId,
-        portId: step.portId,
-        params: step.params,
-        workspace,
-      })
+    const resolvedSource = await resolveStepImageSource(step, workspace, sourceCache)
+    if (resolvedSource.status === 'missing') {
+      missingTextures.set(stepTextureKey(step), resolvedSource.message)
+      return
+    }
+    if (resolvedSource.status === 'source') {
+      const source = resolvedSource.source
       const sourceTexture = await this.loadSourceTexture(device, source.path, workspace)
       const target = this.createStepTexture(
         device,
@@ -354,7 +367,7 @@ export class NodePreviewRenderer implements NodePreviewEngine {
         GPUTextureUsage.COPY_SRC,
     })
     const resource: TextureResource = { texture, view: texture.createView() }
-    stepTextures.set(`${step.nodeId}:${step.portId}`, resource)
+    stepTextures.set(stepTextureKey(step), resource)
     return resource
   }
 

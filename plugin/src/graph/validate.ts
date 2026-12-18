@@ -6,7 +6,7 @@ import type {
   MaterialProject,
   PortRef,
 } from './types'
-import { PROJECT_SCHEMA_VERSION } from './types'
+import { MATERIAL_PORT_KIND, PROJECT_SCHEMA_VERSION } from './types'
 
 export type ValidationSeverity = 'error' | 'warning'
 
@@ -269,10 +269,36 @@ export function validateProject(project: MaterialProject): ValidationIssue[] {
   for (const node of project.nodes) {
     const definition = getNodeDefinition(node.type)
     if (!definition) continue
+    const countFor = (portId: string): number => incomingCounts.get(`${node.id}:${portId}`) ?? 0
+    const materialSatisfiedInputIds = new Set<string>()
+    for (const input of definition.inputs) {
+      if (input.kind !== MATERIAL_PORT_KIND || countFor(input.id) === 0) continue
+      const bindingValues = new Set(Object.values(input.materialChannels ?? {}))
+      const boundInputs = definition.inputs.filter(
+        (candidate) => candidate.kind !== MATERIAL_PORT_KIND && bindingValues.has(candidate.id),
+      )
+      for (const boundInput of boundInputs) materialSatisfiedInputIds.add(boundInput.id)
+      const conflictCandidates =
+        boundInputs.length > 0
+          ? boundInputs
+          : definition.inputs.filter((candidate) => candidate.kind !== MATERIAL_PORT_KIND)
+      const conflicts = conflictCandidates.filter((candidate) => countFor(candidate.id) > 0)
+      if (conflicts.length > 0) {
+        add(
+          'error',
+          'material-input-conflict',
+          `Node "${node.id}" (${definition.label}) cannot connect both its ${input.label} input and individual map inputs (${conflicts
+            .map((candidate) => candidate.label)
+            .join(', ')}). Disconnect either the ${input.label} input or the direct map connections.`,
+          { nodeId: node.id },
+        )
+      }
+    }
     for (const input of definition.inputs) {
       const key = `${node.id}:${input.id}`
       const count = incomingCounts.get(key) ?? 0
       if (count === 0 && !input.optional) {
+        if (input.kind !== MATERIAL_PORT_KIND && materialSatisfiedInputIds.has(input.id)) continue
         add(
           'error',
           'missing-required-input',

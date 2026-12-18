@@ -1,9 +1,17 @@
 import type { MapPixelRenderResult } from '../export/exportMaterial'
-import { getNodeRegistration } from '../framework/nodeRegistry'
-import { getOutputSlotDefaultRgba } from '../framework/outputNode'
+import { findOutputSlot, getOutputSlotDefaultRgba } from '../framework/outputNode'
 import type { PbrMap } from '../graph/catalog'
 import type { MaterialProject } from '../graph/types'
-import { buildPreviewPlan, type PreviewPlan, type PreviewStep } from './graphPlan'
+import {
+  buildPreviewPlan,
+  stepTextureKey,
+  type PreviewPlan,
+  type PreviewStep,
+} from './graphPlan'
+import {
+  resolveStepImageSource,
+  type MaterialSourceCache,
+} from './materialStepSource'
 import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
 import {
   imageMimeType,
@@ -192,13 +200,23 @@ export class WebGpuExportRenderer {
     this.destroyTransient()
     const size = plan.resolution
     const encoder = this.device.createCommandEncoder()
+    const sourceCache: MaterialSourceCache = new Map()
+    const missingTextures = new Map<string, string>()
     for (const step of plan.steps) {
-      await this.renderStep(encoder, step, workspace)
+      await this.renderStep(encoder, step, workspace, sourceCache, missingTextures)
     }
     const output = plan.outputTextureKey
       ? this.textures.get(plan.outputTextureKey)
       : undefined
-    if (!output) throw new Error('Export output texture was not produced.')
+    if (!output) {
+      const missingMessage = plan.outputTextureKey
+        ? missingTextures.get(plan.outputTextureKey)
+        : undefined
+      if (missingMessage && findOutputSlot(plan.map)?.optional) {
+        return createDefaultMapPixels(plan.map, size)
+      }
+      throw new Error(missingMessage ?? 'Export output texture was not produced.')
+    }
 
     const alignedBytesPerRow = Math.ceil((size * 4) / 256) * 256
     const readBuffer = this.device.createBuffer({
@@ -223,15 +241,16 @@ export class WebGpuExportRenderer {
     encoder: GPUCommandEncoder,
     step: PreviewStep,
     workspace: PreviewWorkspaceReader | null,
+    sourceCache: MaterialSourceCache,
+    missingTextures: Map<string, string>,
   ): Promise<void> {
-    const registration = getNodeRegistration(step.nodeType)
-    if (registration?.source) {
-      const source = await registration.source({
-        nodeId: step.nodeId,
-        portId: step.portId,
-        params: step.params,
-        workspace,
-      })
+    const resolvedSource = await resolveStepImageSource(step, workspace, sourceCache)
+    if (resolvedSource.status === 'missing') {
+      missingTextures.set(stepTextureKey(step), resolvedSource.message)
+      return
+    }
+    if (resolvedSource.status === 'source') {
+      const source = resolvedSource.source
       const sourceTexture = await this.loadSourceTexture(source.path, workspace)
       const target = this.createOutputTexture(step)
       const pipeline = await this.getSourcePipeline(source.channel)
@@ -309,7 +328,7 @@ export class WebGpuExportRenderer {
         GPUTextureUsage.COPY_SRC,
     })
     const resource: TextureResource = { texture, view: texture.createView() }
-    this.textures.set(`${step.nodeId}:${step.portId}`, resource)
+    this.textures.set(stepTextureKey(step), resource)
     return resource
   }
 

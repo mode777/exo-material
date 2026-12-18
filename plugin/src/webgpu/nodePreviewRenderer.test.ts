@@ -282,6 +282,61 @@ describe('NodePreviewRenderer', () => {
     renderer.dispose()
   })
 
+  it('composes the six Decompose Material outputs and reports missing channels', async () => {
+    const fake = createFakeGpu({
+      readbackColors: [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 0, 255],
+        [255, 0, 255, 255],
+        [0, 255, 255, 255],
+      ],
+    })
+    const workspace = workspaceReader()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const fullGraph = project(
+      [
+        node('mat', 'material', { folder: '/rocks' }),
+        node('compose', 'compose-material'),
+        node('decompose', 'decompose-material'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'mat', 'normal', 'compose', 'normal'),
+        connect('c3', 'mat', 'roughness', 'compose', 'roughness'),
+        connect('c4', 'mat', 'metalness', 'compose', 'metalness'),
+        connect('c5', 'mat', 'ao', 'compose', 'ao'),
+        connect('c6', 'mat', 'height', 'compose', 'height'),
+        connect('c7', 'compose', 'material', 'decompose', 'material'),
+      ],
+    )
+    const full = await renderer.renderNodePreview(fullGraph, 'decompose', workspace)
+    expect(full.ok).toBe(true)
+    if (!full.ok) throw new Error(full.error)
+    expect(fake.copyCalls).toHaveLength(6)
+    expect(pixelAt(full.image.pixels, 20, 32)).toEqual([255, 0, 0, 255])
+    expect(pixelAt(full.image.pixels, 64, 32)).toEqual([0, 255, 0, 255])
+    expect(pixelAt(full.image.pixels, 20, 96)).toEqual([255, 255, 0, 255])
+    expect(pixelAt(full.image.pixels, 105, 96)).toEqual([0, 255, 255, 255])
+
+    const partialGraph = project(
+      [
+        node('mat', 'material', { folder: '/rocks' }),
+        node('compose', 'compose-material'),
+        node('decompose', 'decompose-material'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'compose', 'material', 'decompose', 'material'),
+      ],
+    )
+    const partial = await renderer.renderNodePreview(partialGraph, 'decompose', workspace)
+    expect(partial.ok).toBe(false)
+    if (!partial.ok) expect(partial.error).toMatch(/Missing material channel "normal"/)
+    renderer.dispose()
+  })
+
   it('resolves material sources through the workspace reader and reuses source textures and pipelines', async () => {
     const fake = createFakeGpu({
       readbackColors: [

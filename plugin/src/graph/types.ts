@@ -1,6 +1,7 @@
 export const PROJECT_SCHEMA_VERSION = 1
 
-export type PortKind = 'color' | 'gray' | 'normal'
+export type PortKind = 'color' | 'gray' | 'normal' | 'material'
+export const MATERIAL_PORT_KIND: PortKind = 'material'
 export type PbrChannel =
   | 'baseColor'
   | 'normal'
@@ -8,6 +9,7 @@ export type PbrChannel =
   | 'metalness'
   | 'ao'
   | 'height'
+export type MaterialChannelBindings = Partial<Record<PbrChannel, string>>
 export type RgbaColor = readonly [number, number, number, number]
 export type ParamActionMetadata = {
   id: string
@@ -22,6 +24,7 @@ export type PortDefinition = {
   defaultRgba?: RgbaColor
   exportSuffix?: string
   pbrChannel?: PbrChannel
+  materialChannels?: MaterialChannelBindings
 }
 
 export type ParamValue = number | string
@@ -57,6 +60,7 @@ export type NodeCategory =
   | 'ramp'
   | 'math'
   | 'channel'
+  | 'material'
   | 'output'
 
 export interface OutputNodeCapability {

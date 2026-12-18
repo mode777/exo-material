@@ -22,7 +22,8 @@ node type identifiers.
 Framework shared contracts live in:
 
 - `plugin/src/framework/nodeContract.ts`: `NodeRegistration`, capability/port/action
-  metadata types, shader/source/action hook interfaces, and workspace services.
+  metadata types, shader/source/material-source/action hook interfaces, and
+  workspace services.
 - `plugin/src/framework/nodeRegistry.ts`: active registry, `registerNode`,
   `getNodeRegistration`, `getNodeDefinition`, `listNodeDefinitions`, and
   isolated/reset registry helpers for tests.
@@ -30,6 +31,8 @@ Framework shared contracts live in:
   by nodes.
 - `plugin/src/framework/workspacePicker.ts`: generic shell picker error mapping
   and file-selection helper consumed by parameter action handlers.
+- `plugin/src/framework/materialChannels.ts`: generic material-channel resolver
+  used by validation, preview, node preview, sphere, and export planning.
 - `plugin/src/framework/outputNode.ts`: generic output-node and output-slot
   discovery consumed by project defaults, validation, preview, sphere, and
   export code.
@@ -119,15 +122,70 @@ A registration includes:
   `{ path, channel? }` for a leaf workspace image source. The framework keeps
   image reading, MIME detection, decoding, texture upload, channel selection, and
   rendering.
+- **`materialSource`** (optional): receives `{ nodeId, portId, params, workspace }`
+  for a `material` output port and returns a partial `PbrChannel` →
+  `ResolvedImageSource` map for a workspace material bundle. Missing channels
+  are omitted rather than throwing, allowing optional consumers to fall back to
+  defaults; the framework renders each returned channel like a workspace image
+  source.
 - **`paramActions`** (optional): keyed handlers referenced by
   `ParamDefinition.action`. The framework renders a generic action button and
   invokes the handler with framework-provided workspace picker and text-reader
   services. A handler returns `{ status: 'selected', patch }`,
   `{ status: 'cancelled' }`, or `{ status: 'error', error }`.
 
-A node is evaluable when its registration has a `source` or `shader` hook and
-the requested output port exists. Otherwise planning reports the existing
-unsupported-node error without rendering.
+A node is evaluable when its registration has a `source`, `materialSource`, or
+`shader` hook and the requested output port exists, or when an output port is
+routed through material channel bindings. Otherwise planning reports the
+existing unsupported-node error without rendering.
+
+## Material port and channel contract
+
+`PortKind` includes `material`, and `NodeCategory` includes `material`.
+Connection validation only accepts `material` outputs to `material` inputs and
+rejects `material` against `color`, `gray`, or `normal` in either direction with
+the existing mismatch error.
+
+Port metadata adds `materialChannels?: Partial<Record<PbrChannel, string>>` to
+declare channel-to-port bindings on material ports:
+
+- A **material output** port can map each PBR channel to an input port on the
+  same node (for example Compose Material's inputs), so resolving a channel
+  follows that input's connection to an upstream texture endpoint.
+- A **material input** port can map each PBR channel to an output port on the
+  same node (for example Decompose Material's outputs), so consuming an output
+  resolves the bound channel from the connected material source.
+- A **material input** on an output node can map channels to its individual map
+  slots (for example Material Output's `material` input); validation uses those
+  bindings to satisfy required slots and reject mixing the material input with
+  any bound individual map connection.
+- A material output port without bindings resolves through a registration's
+  `materialSource` hook when present, producing a partial workspace bundle.
+
+`plugin/src/framework/materialChannels.ts` resolves a `(material source, PbrChannel)`
+pair generically into one of three explicit outcomes: a concrete upstream
+texture endpoint `(nodeId, portId)`, a bundle leaf descriptor for a
+`materialSource` hook, or an explicit missing channel with an actionable message.
+Preview, node-preview, sphere, and export planners use the resolver so material
+connections produce the same steps and `ResolvedImageSource` handling as direct
+connections; bundle steps carry a `materialChannel` and are keyed by node, port,
+and channel. Renderers resolve each bundle step through the registration hook,
+fall back to the existing neutral defaults for absent optional channels, and
+surface actionable errors for missing Base Color or consumed Decompose channels.
+
+Material Output's definition carries the extra `material` input alongside its
+six PBR map slots. `outputNode.ts` excludes non-texture material inputs from
+ordered output slots, so preview options, sphere maps, export filenames,
+metadata, and schema v1 project data are driven from the same six port metadata
+entries. A connected material input supplies slots whose channel resolves, while
+missing optional channels remain absent so existing `defaultRgba` defaults apply.
+
+The built-in material nodes live in the node bundle: Material Input declares a
+`material` output and `materialSource` hook; Compose Material
+(`compose-material`) declares input-to-output channel bindings; Decompose
+Material (`decompose-material`) declares output-bound channel bindings; and
+Material Output carries the consumer input and slot bindings. They self-register
+in `plugin/src/nodes/index.ts` and appear under the Material toolbar category.
 
 ## Output-node capabilities and port metadata
 
@@ -187,11 +245,12 @@ panel entry does not load the node chunk.
 2. Declare the catalog definition in the registration: unique `type`, `label`,
    `category`, `description`, typed `inputs`/`outputs`, and `params` with
    defaults. Use generic metadata fields (`defaultRgba`, `exportSuffix`,
-   `pbrChannel`, `action`, `outputNode`) instead of framework switches when the
-   node needs framework behavior.
+   `pbrChannel`, `action`, `outputNode`, `materialChannels`) instead of
+   framework switches when the node needs framework behavior.
 3. Provide behavior through the contract hooks: a `shader` hook for WGSL fragment
-   generation and uniform packing, a `source` hook for workspace leaf sources, or
-   `paramActions` for parameter picker actions. Import only permitted framework
+   generation and uniform packing, a `source` hook for workspace leaf sources, a
+   `materialSource` hook for workspace material bundles, or `paramActions` for
+   parameter picker actions. Import only permitted framework
    contracts/utilities and sibling node modules.
 4. Add a side-effect import for the new module to `plugin/src/nodes/index.ts` in
    the desired catalog order. No framework file should need edits to recognize or

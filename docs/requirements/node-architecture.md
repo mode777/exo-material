@@ -66,6 +66,21 @@ The framework SHALL discover output nodes and their singleton cardinality, blank
 - **WHEN** a test node registers an output capability and ordered output ports through the public contract
 - **THEN** singleton validation, blank-project defaults, slot selection, and export behavior apply to it without framework node-specific code
 
+### Requirement: Generic material-port channel contract
+The framework SHALL support a generic `material` port kind and material-channel metadata so nodes can provide material sources, bundle channels, unbundle channels, and consume material channels without framework node-type logic. Material ports SHALL declare channel-to-port bindings using PBR channel roles, and a node registration SHALL be able to provide a partial material source map (`PbrChannel` → `ResolvedImageSource`) for workspace material bundles. Framework planning SHALL follow material connections through those declared bindings and source hooks to concrete upstream texture endpoints or leaf sources, representing missing channels explicitly.
+
+#### Scenario: Material source and bundle nodes are generic
+- **WHEN** a node registers a material output with channel bindings, a material input with channel bindings, or a `materialSource` hook
+- **THEN** preview, node preview, sphere, and export planning resolve material connections through the registry and port metadata without switching on built-in node type identifiers
+
+#### Scenario: Missing material channels are explicit
+- **WHEN** a material connection or binding has no producer for a requested channel
+- **THEN** the resolver reports the channel as missing so consumers can either apply an optional default or surface an actionable error as appropriate
+
+#### Scenario: Material Input and Compose/Decompose require no framework special cases
+- **WHEN** Material Input, Compose Material, Decompose Material, and Material Output are registered through the material contract
+- **THEN** their material sources, bundle/unbundle routing, channel consumption, validation, planning, preview, sphere, and export behavior follow the same generic contract
+
 ### Requirement: Node-owned evaluation and parameter actions
 Registered node modules SHALL provide their own shader and uniform evaluation, workspace source resolution, and parameter action behavior through framework contracts. The framework SHALL execute those hooks generically for inline node previews, map previews, sphere map generation, and export.
 

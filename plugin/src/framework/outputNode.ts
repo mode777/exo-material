@@ -1,5 +1,6 @@
 import { getNodeDefinition } from './nodeRegistry'
 import { getNodeRegistration, listNodeDefinitions, listNodeRegistrations } from './nodeRegistry'
+import { MATERIAL_PORT_KIND } from '../graph/types'
 import type {
   GraphNode,
   MaterialProject,
@@ -35,7 +36,7 @@ export function getOutputNodeDefinitionForProject(
 }
 
 export function getOutputSlots(definition: NodeDefinition | undefined): PortDefinition[] {
-  return definition?.inputs ?? []
+  return (definition?.inputs ?? []).filter((port) => port.kind !== MATERIAL_PORT_KIND)
 }
 
 export function getOutputSlotsForProject(project: MaterialProject): PortDefinition[] {
@@ -44,7 +45,7 @@ export function getOutputSlotsForProject(project: MaterialProject): PortDefiniti
 }
 
 export function getRegisteredOutputSlots(): PortDefinition[] {
-  return getRegisteredOutputDefinitions().flatMap((definition) => definition.inputs)
+  return getRegisteredOutputDefinitions().flatMap((definition) => getOutputSlots(definition))
 }
 
 export function findOutputSlot(slotId: string): PortDefinition | undefined {

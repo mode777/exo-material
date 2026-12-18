@@ -186,3 +186,52 @@ describe('resolveSpherePreviewResolution', () => {
     expect(result.error).toMatch(/does not lower the sphere map resolution or move map generation off WebGPU/)
   })
 })
+
+describe('buildSpherePlan with material connections', () => {
+  const channelConnections = [
+    ['baseColor', 'diffuse'],
+    ['normal', 'normal'],
+    ['roughness', 'roughness'],
+    ['metalness', 'metalness'],
+    ['ao', 'ao'],
+    ['height', 'height'],
+  ] as const
+
+  function materialProject(channels: readonly (readonly [string, string])[] = channelConnections) {
+    return project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('out', 'material-output'),
+      ],
+      [
+        ...channels.map(([inputPort, matPort], index) =>
+          connect(`c${index + 1}`, 'mat', matPort, 'compose', inputPort),
+        ),
+        connect('cm', 'compose', 'material', 'out', 'material'),
+      ],
+    )
+  }
+
+  it('selects all material-supplied sphere slots', () => {
+    const plan = expectPlan(buildSpherePlan(materialProject()))
+    expect(plan.maps).toEqual({
+      baseColor: 'mat:diffuse',
+      normal: 'mat:normal',
+      roughness: 'mat:roughness',
+      metalness: 'mat:metalness',
+      ao: 'mat:ao',
+    })
+  })
+
+  it('omits missing optional material channels so the renderer uses defaults', () => {
+    const plan = expectPlan(buildSpherePlan(materialProject([['baseColor', 'diffuse']])))
+    expect(plan.maps).toEqual({ baseColor: 'mat:diffuse' })
+  })
+
+  it('reports missing Base Color for material-connected output', () => {
+    const result = buildSpherePlan(materialProject([]))
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toMatch(/Base Color/)
+  })
+})

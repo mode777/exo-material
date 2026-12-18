@@ -196,4 +196,77 @@ describe('buildNodePreviewPlan', () => {
       b: null,
     })
   })
+
+  it('round-trips Compose Material to Decompose Material preserving all six channels', () => {
+    const graph = project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('decompose', 'decompose-material'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'mat', 'normal', 'compose', 'normal'),
+        connect('c3', 'mat', 'roughness', 'compose', 'roughness'),
+        connect('c4', 'mat', 'metalness', 'compose', 'metalness'),
+        connect('c5', 'mat', 'ao', 'compose', 'ao'),
+        connect('c6', 'mat', 'height', 'compose', 'height'),
+        connect('c7', 'compose', 'material', 'decompose', 'material'),
+      ],
+    )
+    const result = buildNodePreviewPlan(graph, 'decompose')
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.outputs).toEqual([
+      { portId: 'diffuse', textureKey: 'mat:diffuse' },
+      { portId: 'normal', textureKey: 'mat:normal' },
+      { portId: 'roughness', textureKey: 'mat:roughness' },
+      { portId: 'metalness', textureKey: 'mat:metalness' },
+      { portId: 'ao', textureKey: 'mat:ao' },
+      { portId: 'height', textureKey: 'mat:height' },
+    ])
+    expect(result.steps.map((step) => `${step.nodeId}:${step.portId}`)).toEqual([
+      'mat:diffuse',
+      'mat:normal',
+      'mat:roughness',
+      'mat:metalness',
+      'mat:ao',
+      'mat:height',
+    ])
+  })
+
+  it('reports an actionable error when Decompose Material consumes a missing channel', () => {
+    const graph = project(
+      [node('mat', 'material'), node('compose', 'compose-material'), node('decompose', 'decompose-material')],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'compose', 'material', 'decompose', 'material'),
+      ],
+    )
+    const result = buildNodePreviewPlan(graph, 'decompose')
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toMatch(/Missing material channel "normal"/)
+  })
+
+  it('does not offer a texture preview for Compose Material', () => {
+    const graph = project([node('compose', 'compose-material')])
+    const result = buildNodePreviewPlan(graph, 'compose')
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toContain('has no texture output to preview')
+  })
+
+  it('keeps the Material Input composite preview to its six map outputs', () => {
+    const graph = project([node('mat', 'material', { folder: '/rocks' })])
+    const result = buildNodePreviewPlan(graph, 'mat')
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.error)
+    expect(result.outputs.map((output) => output.portId)).toEqual([
+      'diffuse',
+      'normal',
+      'roughness',
+      'metalness',
+      'ao',
+      'height',
+    ])
+  })
 })
