@@ -1425,6 +1425,126 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(session.getState().dirty).toBe(false)
     expect(projectFromSession(session).connections).toHaveLength(1)
   })
+
+  it('replaces an occupied input connection through click-to-connect and marks the project dirty', async () => {
+    const project = makeProject()
+    project.nodes.push({
+      id: 'mat2',
+      type: 'material',
+      x: 10,
+      y: 220,
+      params: { folder: '/rocks2' },
+    })
+    const { session } = await renderEditor(project)
+
+    fireEvent.click(portButton('mat2 output diffuse'))
+    fireEvent.click(portButton('out input baseColor'))
+
+    const connections = projectFromSession(session).connections
+    expect(connections).toHaveLength(1)
+    expect(connections[0]).toMatchObject({
+      from: { nodeId: 'mat2', portId: 'diffuse' },
+      to: { nodeId: 'out', portId: 'baseColor' },
+    })
+    expect(session.getState().dirty).toBe(true)
+  })
+
+  it('replaces an occupied input connection by dragging output-to-input and keeps occupied inputs valid', async () => {
+    const project = makeTwoConnectionProject()
+    project.nodes.push({
+      id: 'mat2',
+      type: 'material',
+      x: 10,
+      y: 220,
+      params: { folder: '/rocks2' },
+    })
+    const { session } = await renderEditor(project)
+    const source = portButton('mat2 output diffuse')
+    const target = portButton('out input baseColor')
+
+    fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
+    expect(target.dataset.dropState).toBe('valid')
+    expect(target.className).toContain('drop-valid')
+    fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
+
+    const connections = projectFromSession(session).connections
+    expect(connections).toHaveLength(2)
+    const baseColor = connections.filter(
+      (connection) =>
+        connection.to.nodeId === 'out' && connection.to.portId === 'baseColor',
+    )
+    expect(baseColor).toHaveLength(1)
+    expect(baseColor[0]).toMatchObject({
+      from: { nodeId: 'mat2', portId: 'diffuse' },
+      to: { nodeId: 'out', portId: 'baseColor' },
+    })
+    expect(
+      connections.some(
+        (connection) =>
+          connection.from.nodeId === 'mat' &&
+          connection.from.portId === 'roughness' &&
+          connection.to.portId === 'roughness',
+      ),
+    ).toBe(true)
+    expect(session.getState().dirty).toBe(true)
+  })
+
+  it('replaces an occupied input connection by dragging input-to-output and marks the project dirty', async () => {
+    const project = makeTwoConnectionProject()
+    project.nodes.push({
+      id: 'mat2',
+      type: 'material',
+      x: 10,
+      y: 220,
+      params: { folder: '/rocks2' },
+    })
+    const { session } = await renderEditor(project)
+    const input = portButton('out input baseColor')
+    const output = portButton('mat2 output diffuse')
+
+    fireEvent.mouseDown(input, { button: 0, clientX: 300, clientY: 120 })
+    fireEvent.mouseMove(output, { clientX: 100, clientY: 100 })
+    expect(output.dataset.dropState).toBe('valid')
+    fireEvent.mouseUp(output, { clientX: 100, clientY: 100 })
+
+    const connections = projectFromSession(session).connections
+    expect(connections).toHaveLength(2)
+    const baseColor = connections.filter(
+      (connection) =>
+        connection.to.nodeId === 'out' && connection.to.portId === 'baseColor',
+    )
+    expect(baseColor).toHaveLength(1)
+    expect(baseColor[0]).toMatchObject({
+      from: { nodeId: 'mat2', portId: 'diffuse' },
+      to: { nodeId: 'out', portId: 'baseColor' },
+    })
+    expect(session.getState().dirty).toBe(true)
+  })
+
+  it('rejects invalid replacement attempts without changing content or dirty state', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState().content
+
+    const target = portButton('out input baseColor')
+
+    fireEvent.click(portButton('mat output diffuse'))
+    fireEvent.click(target)
+    expect(screen.getByRole('alert').textContent).toMatch(/already exists/)
+    expect(session.getState().content).toBe(before)
+    expect(session.getState().dirty).toBe(false)
+    expect(projectFromSession(session).connections).toHaveLength(1)
+
+    const source = portButton('mat output roughness')
+    fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
+    expect(target.dataset.dropState).toBe('forbidden')
+    fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
+    expect(screen.getByRole('alert').textContent).toMatch(/Cannot connect gray output/)
+    expect(session.getState().content).toBe(before)
+    expect(session.getState().dirty).toBe(false)
+    expect(projectFromSession(session).connections).toHaveLength(1)
+  })
 })
 
 describe('MaterialEditorApp canvas viewport', () => {
