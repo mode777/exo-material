@@ -209,6 +209,57 @@ describe('validateProject', () => {
     ).toMatch(/Cannot connect color output/)
   })
 
+  it('accepts normal connections for Blend Normal and rejects color or gray outputs into A/B', () => {
+    const graph = project(
+      [node('mat', 'material'), node('blend', 'blend-normal'), node('out', 'material-output')],
+      [
+        connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'mat', 'normal', 'blend', 'a'),
+        connect('c3', 'mat', 'normal', 'blend', 'b'),
+        connect('c4', 'mat', 'roughness', 'blend', 'factor'),
+        connect('c5', 'blend', 'out', 'out', 'normal'),
+      ],
+    )
+    expect(validateProject(graph)).toEqual([])
+    const sources = project([
+      node('mat', 'material'),
+      node('blend', 'blend-normal'),
+      node('ramp', 'color-ramp'),
+      node('noise', 'noise'),
+    ])
+    expect(
+      checkNewConnection(
+        sources,
+        { nodeId: 'ramp', portId: 'out' },
+        { nodeId: 'blend', portId: 'a' },
+      ),
+    ).toMatch(/Cannot connect color output/)
+    expect(
+      checkNewConnection(
+        sources,
+        { nodeId: 'noise', portId: 'out' },
+        { nodeId: 'blend', portId: 'b' },
+      ),
+    ).toMatch(/Cannot connect gray output/)
+
+    const invalid = project(
+      [
+        node('mat', 'material'),
+        node('blend', 'blend-normal'),
+        node('ramp', 'color-ramp'),
+        node('noise', 'noise'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'ramp', 'out', 'blend', 'a'),
+        connect('c3', 'noise', 'out', 'blend', 'b'),
+        connect('c4', 'noise', 'out', 'blend', 'factor'),
+      ],
+    )
+    expect(codes(invalid).filter((code) => code === 'invalid-connection')).toHaveLength(2)
+  })
+
   it('reports duplicate connections, duplicate ids and missing required inputs', () => {
     const graph = project(
       [node('mat', 'material'), node('out', 'material-output')],
