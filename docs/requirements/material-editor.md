@@ -598,7 +598,7 @@ The material editor SHALL render the node graph inside a bounded canvas viewport
 
 ### Requirement: Pan the node canvas
 
-The material editor SHALL let users pan the node canvas by dragging with the Pan tool, dragging with the middle mouse button, or holding Space and dragging with the primary mouse button, and SHALL move node cards and wires together.
+The material editor SHALL let users pan the node canvas by dragging with the Pan tool, dragging with the middle mouse button, dragging with the right mouse button regardless of the active tool, or holding Space and dragging with the primary mouse button, and SHALL move node cards and wires together. The native browser context menu SHALL be suppressed on the graph canvas.
 
 #### Scenario: Pan with the Pan tool
 
@@ -609,6 +609,16 @@ The material editor SHALL let users pan the node canvas by dragging with the Pan
 
 - **WHEN** the user presses the middle mouse button on the canvas and drags while any tool is active
 - **THEN** the node canvas pans without requiring the Pan tool and without changing node coordinates in the project
+
+#### Scenario: Pan with the right mouse button
+
+- **WHEN** the user drags with the right mouse button on the graph canvas while any tool is active
+- **THEN** the node cards and wires move together and the project content, node coordinates, serialization output, and dirty state remain unchanged
+
+#### Scenario: Suppress the native context menu on the canvas
+
+- **WHEN** the user right-clicks the graph canvas
+- **THEN** the browser context menu is prevented on the canvas, no custom menu opens, and a right-click without dragging does not modify the project or dirty state
 
 #### Scenario: Pan with Space held
 
@@ -682,10 +692,10 @@ The pan and zoom transform SHALL be ephemeral UI state that does not alter the p
 - **WHEN** the Pan tool is not active and the user selects a node, activates a port, edits a node parameter, or activates Pick material at any pan or zoom level
 - **THEN** those existing graph interactions continue to work and are positioned accurately on the transformed canvas
 
-#### Scenario: Middle-button and Space gestures do not trigger node edits
+#### Scenario: Middle-button, right-button, and Space gestures do not trigger node edits
 
-- **WHEN** the user starts a pan with the middle mouse button or Space plus primary drag over a node
-- **THEN** the canvas pans without selecting the node, moving node coordinates, or starting a connection
+- **WHEN** the user starts a pan with the middle mouse button, a right-button drag, or Space plus primary drag over a node card/header, a wire, or a port
+- **THEN** the canvas pans without selecting the node or wire, moving node coordinates, or starting a connection/pending wire
 
 ### Requirement: Connect ports by dragging
 
