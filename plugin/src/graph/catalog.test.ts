@@ -24,6 +24,7 @@ describe('node catalog', () => {
       'material',
       'blur',
       'mix',
+      'blend-normal',
       'color-ramp',
       'math',
       'channel-split',

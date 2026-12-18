@@ -116,6 +116,21 @@ const EXPECTED_DEFINITIONS: NodeDefinition[] = [
     ],
   },
   {
+    type: 'blend-normal',
+    label: 'Blend Normal',
+    category: 'blend',
+    description: 'Blends two normal maps with angle-corrected Reoriented Normal Mapping.',
+    inputs: [
+      { id: 'a', label: 'A', kind: 'normal' },
+      { id: 'b', label: 'B', kind: 'normal' },
+      { id: 'factor', label: 'Factor', kind: 'gray' },
+    ],
+    outputs: [{ id: 'out', label: 'Output', kind: 'normal' }],
+    params: [
+      { key: 'opacity', label: 'Opacity', type: 'number', defaultValue: 0.5, min: 0, max: 1, step: 0.05 },
+    ],
+  },
+  {
     type: 'color-ramp',
     label: 'Color Ramp',
     category: 'ramp',
@@ -272,6 +287,7 @@ describe('built-in node bundle', () => {
       'checker',
       'blur',
       'mix',
+      'blend-normal',
       'color-ramp',
       'math',
       'channel-split',

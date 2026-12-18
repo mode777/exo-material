@@ -20,6 +20,7 @@ const RULES: ArchitectureRules = {
     'material',
     'blur',
     'mix',
+    'blend-normal',
     'color-ramp',
     'math',
     'channel-split',

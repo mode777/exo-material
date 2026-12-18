@@ -7,6 +7,7 @@ import {
   getPreviewMapOutputs,
   type PreviewPlan,
 } from './graphPlan'
+import { generateNodeShader } from './shaderGen'
 
 function node(id: string, type: string, params: Partial<ParamValues> = {}): GraphNode {
   const definition = getNodeDefinition(type)
@@ -239,5 +240,40 @@ describe('buildPreviewPlan', () => {
     const result = buildPreviewPlan(invalid, 'baseColor')
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.error).toMatch(/^Graph validation failed:/)
+  })
+
+  it('plans Blend Normal from normal inputs with a gray factor into Material Output', () => {
+    const graph = project(
+      [
+        node('mat', 'material', { folder: '/PolyHaven/rock_face_03' }),
+        node('blend', 'blend-normal'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'mat', 'normal', 'blend', 'a'),
+        connect('c3', 'mat', 'normal', 'blend', 'b'),
+        connect('c4', 'mat', 'roughness', 'blend', 'factor'),
+        connect('c5', 'blend', 'out', 'out', 'normal'),
+      ],
+    )
+    const plan = expectPlan(buildPreviewPlan(graph, 'normal'))
+    expect(plan.steps.map((step) => step.nodeType)).toContain('blend-normal')
+    const blendStep = plan.steps.find((step) => step.nodeType === 'blend-normal')
+    if (!blendStep) throw new Error('Missing blend-normal step')
+    expect(blendStep.inputs).toEqual({
+      a: 'mat:normal',
+      b: 'mat:normal',
+      factor: 'mat:roughness',
+    })
+    const shader = generateNodeShader(blendStep)
+    expect(shader.inputs).toEqual([
+      { portId: 'a', textureKey: 'mat:normal' },
+      { portId: 'b', textureKey: 'mat:normal' },
+      { portId: 'factor', textureKey: 'mat:roughness' },
+    ])
+    expect(shader.code).toContain('@binding(2) var tex0: texture_2d<f32>;')
+    expect(shader.code).toContain('@binding(3) var tex1: texture_2d<f32>;')
+    expect(shader.code).toContain('@binding(4) var tex2: texture_2d<f32>;')
   })
 })

@@ -111,6 +111,17 @@ describe('shader generation', () => {
     expect(ramp.code).toContain('params.p1.x')
   })
 
+  it('packs Blend Normal opacity and binds normal and factor inputs in order', () => {
+    const blend = generateNodeShader(
+      step('blend-normal', { opacity: 0.75 }, { a: 'a:out', b: 'b:out', factor: 'f:out' }),
+    )
+    expect(blend.uniforms[0]).toBe(0.75)
+    expect(blend.inputs.map((input) => input.portId)).toEqual(['a', 'b', 'factor'])
+    expect(blend.code).toContain('@binding(2) var tex0: texture_2d<f32>;')
+    expect(blend.code).toContain('@binding(3) var tex1: texture_2d<f32>;')
+    expect(blend.code).toContain('@binding(4) var tex2: texture_2d<f32>;')
+  })
+
   it('packs math operations, channel-split components and channel-merge inputs', () => {
     expect(packUniforms(step('math', { operation: 'subtract' }))[0]).toBe(1)
     expect(packUniforms(step('math', { operation: 'max' }))[0]).toBe(4)
