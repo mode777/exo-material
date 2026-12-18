@@ -151,9 +151,9 @@ jobs:
           fi
 
           # Events produced by GITHUB_TOKEN merges do not trigger new push workflows.
-          if [ -f ".github/workflows/deploy.yml" ]; then
-            if ! gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main; then
-              echo "Warning: merged PR #$pr but could not dispatch deploy.yml." >&2
+          if [ -f "scripts/factory/post_merge.sh" ]; then
+            if ! bash scripts/factory/post_merge.sh "$pr"; then
+              echo "Warning: post-merge hook failed for PR #$pr." >&2
             fi
           fi
           if [ -f ".github/workflows/factory-sync-conflicts.yml" ]; then

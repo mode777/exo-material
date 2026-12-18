@@ -27,6 +27,8 @@ pipelines, and any non-WebGPU rendering fallback.
   graph layout in `plugin/src/components/`; manifest in
   `plugin/public/exo-manifest.json`.
 - `ref/metadata.json` is the reference structure for exported metadata.
+- Project-specific post-merge deployment dispatch lives in
+  `scripts/factory/post_merge.sh` (dispatches `deploy.yml`).
 - Living requirements docs live in `docs/requirements/`; architecture docs live
   in `docs/architecture.md`.
 - Deterministic checks live in `scripts/factory/checks.sh` (`npm test`,

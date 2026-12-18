@@ -21,6 +21,7 @@ This repository uses the GitHub-native AI factory (see [README](README.md)).
 - Factory roles: [.opencode/agents/](.opencode/agents/)
 - Deterministic checks: [scripts/factory/checks.sh](scripts/factory/checks.sh)
 - E2E checks: [scripts/factory/e2e.sh](scripts/factory/e2e.sh)
+- Project post-merge hook: [scripts/factory/post_merge.sh](scripts/factory/post_merge.sh)
 
 Read `docs/project-context.md` and the relevant requirements and architecture docs
 before planning or implementing. Plans live only in issue comments; implementation
