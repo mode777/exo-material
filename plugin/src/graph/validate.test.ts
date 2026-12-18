@@ -364,3 +364,185 @@ describe('validateProject', () => {
     ).toBe('Connection would create a cycle.')
   })
 })
+
+describe('material port kind and material channels validation', () => {
+  it('accepts material-to-material connections and rejects material/texture kind mismatches both ways', () => {
+    const valid = project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('decompose', 'decompose-material'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'compose', 'material', 'decompose', 'material'),
+        connect('c3', 'compose', 'material', 'out', 'material'),
+      ],
+    )
+    expect(validateProject(valid)).toEqual([])
+
+    const graph = project([
+      node('mat', 'material'),
+      node('compose', 'compose-material'),
+      node('decompose', 'decompose-material'),
+      node('blur', 'blur'),
+      node('math', 'math'),
+      node('blend', 'blend-normal'),
+    ])
+    const mismatches: Array<[string, string, string, string, RegExp]> = [
+      ['compose', 'material', 'blur', 'in', /Cannot connect material output/],
+      ['blur', 'out', 'decompose', 'material', /Cannot connect color output/],
+      ['compose', 'material', 'math', 'a', /Cannot connect material output/],
+      ['compose', 'material', 'blend', 'a', /Cannot connect material output/],
+      ['mat', 'normal', 'decompose', 'material', /Cannot connect normal output/],
+    ]
+    for (const [fromNode, fromPort, toNode, toPort, pattern] of mismatches) {
+      const error = checkNewConnection(
+        graph,
+        { nodeId: fromNode, portId: fromPort },
+        { nodeId: toNode, portId: toPort },
+      )
+      expect(error).toMatch(pattern)
+    }
+
+    const grayOut = project([node('noise', 'noise'), node('decompose', 'decompose-material')])
+    expect(
+      checkNewConnection(
+        grayOut,
+        { nodeId: 'noise', portId: 'out' },
+        { nodeId: 'decompose', portId: 'material' },
+      ),
+    ).toMatch(/Cannot connect gray output/)
+  })
+
+  it('validates Compose Material required Base Color and allows optional inputs unconnected', () => {
+    const missingBase = project([
+      node('mat', 'material'),
+      node('compose', 'compose-material'),
+      node('out', 'material-output'),
+    ], [connect('c1', 'mat', 'diffuse', 'out', 'baseColor')])
+    const missing = validateProject(missingBase).find(
+      (issue) => issue.code === 'missing-required-input' && issue.nodeId === 'compose',
+    )
+    expect(missing?.message).toContain('Base Color / Diffuse')
+
+    const optionalUnconnected = project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'compose', 'material', 'out', 'material'),
+      ],
+    )
+    expect(validateProject(optionalUnconnected)).toEqual([])
+  })
+
+  it('validates Decompose Material required material input and Compose to Decompose round trip', () => {
+    const missingInput = project([node('decompose', 'decompose-material')])
+    expect(
+      validateProject(missingInput).some(
+        (issue) => issue.code === 'missing-required-input' && issue.nodeId === 'decompose',
+      ),
+    ).toBe(true)
+
+    const roundTrip = project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('decompose', 'decompose-material'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'mat', 'normal', 'compose', 'normal'),
+        connect('c3', 'mat', 'roughness', 'compose', 'roughness'),
+        connect('c4', 'mat', 'metalness', 'compose', 'metalness'),
+        connect('c5', 'mat', 'ao', 'compose', 'ao'),
+        connect('c6', 'mat', 'height', 'compose', 'height'),
+        connect('c7', 'compose', 'material', 'decompose', 'material'),
+        connect('c8', 'decompose', 'diffuse', 'out', 'baseColor'),
+      ],
+    )
+    expect(validateProject(roundTrip)).toEqual([])
+  })
+
+  it('accepts a material connection on Material Output, rejects mixing, and keeps direct behavior', () => {
+    const materialOnly = project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'compose', 'material', 'out', 'material'),
+      ],
+    )
+    expect(validateProject(materialOnly)).toEqual([])
+
+    const mixed = project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'compose', 'material', 'out', 'material'),
+        connect('c3', 'mat', 'roughness', 'out', 'roughness'),
+      ],
+    )
+    const mixIssue = validateProject(mixed).find(
+      (issue) => issue.code === 'material-input-conflict',
+    )
+    expect(mixIssue?.message).toMatch(/cannot connect both its Material input and individual map inputs/i)
+    expect(mixIssue?.nodeId).toBe('out')
+
+    const direct = project(
+      [node('mat', 'material'), node('out', 'material-output')],
+      [
+        connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'mat', 'roughness', 'out', 'roughness'),
+      ],
+    )
+    expect(validateProject(direct)).toEqual([])
+  })
+
+  it('satisfies the Base Color requirement through material while unconnected output still fails', () => {
+    const materialConnected = project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'compose', 'material', 'out', 'material'),
+      ],
+    )
+    expect(
+      validateProject(materialConnected).some((issue) => issue.code === 'missing-required-input'),
+    ).toBe(false)
+
+    const unconnected = project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('out', 'material-output'),
+      ],
+      [connect('c1', 'mat', 'diffuse', 'compose', 'baseColor')],
+    )
+    expect(
+      validateProject(unconnected).some(
+        (issue) =>
+          issue.code === 'missing-required-input' &&
+          issue.nodeId === 'out' &&
+          issue.message.includes('Base Color / Diffuse'),
+      ),
+    ).toBe(true)
+  })
+})

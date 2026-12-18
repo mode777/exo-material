@@ -97,4 +97,17 @@ describe('NodeCard node previews', () => {
     expect(previewRule).toContain('var(--exo-border)')
     expect(placeholderRule).toContain('var(--exo-muted-fg)')
   })
+
+  it('renders material port dots with a dedicated styled kind class', () => {
+    const { container } = renderCard('compose-material')
+    expect(container.querySelector('.port-dot.kind-material')).toBeTruthy()
+    const css = readFileSync(join(process.cwd(), 'src', 'styles.css'), 'utf8')
+    const rule = /\.port-dot\.kind-material\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(rule).toContain('var(--exo-accent)')
+  })
+
+  it('omits the inline texture preview for Compose Material', () => {
+    const { container } = renderCard('compose-material')
+    expect(container.querySelector('.node-preview')).toBeNull()
+  })
 })

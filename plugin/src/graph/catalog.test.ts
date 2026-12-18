@@ -29,6 +29,8 @@ describe('node catalog', () => {
       'math',
       'channel-split',
       'channel-merge',
+      'compose-material',
+      'decompose-material',
       'material-output',
     ]) {
       expect(types).toContain(required)
@@ -74,6 +76,7 @@ describe('node catalog', () => {
     for (const portId of ['roughness', 'metalness', 'ao', 'height']) {
       expect(findPort(material!, 'output', portId)?.kind).toBe('gray')
     }
+    expect(findPort(material!, 'output', 'material')?.kind).toBe('material')
 
     const materialOutput = getNodeDefinition('material-output')
     expect(materialOutput).toBeDefined()
@@ -84,7 +87,11 @@ describe('node catalog', () => {
       outputs: [],
       params: [],
     })
-    expect(materialOutput!.inputs.map((port) => port.id)).toEqual([...PBR_MAPS])
+    expect(materialOutput!.inputs.map((port) => port.id)).toEqual([...PBR_MAPS, 'material'])
+    expect(findPort(materialOutput!, 'input', 'material')).toMatchObject({
+      kind: 'material',
+      optional: true,
+    })
     for (const map of PBR_MAPS) {
       const port = findPort(materialOutput!, 'input', map)
       expect(port?.kind).toBe(expectedOutputKind(map))

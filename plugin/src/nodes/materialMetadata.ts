@@ -1,4 +1,9 @@
-import type { ImageChannel, ResolvedImageSource } from '../framework/nodeContract'
+import type {
+  ImageChannel,
+  MaterialSourceMap,
+  PbrChannel,
+  ResolvedImageSource,
+} from '../framework/nodeContract'
 import { joinWorkspacePath } from '../framework/nodeUtils'
 
 export type MaterialOutputPort =
@@ -26,6 +31,19 @@ export type ParseMaterialMetadataResult =
 export type ResolveMaterialOutputResult =
   | { ok: true; source: ResolvedImageSource }
   | { ok: false; error: string }
+
+export type ResolveMaterialBundleResult =
+  | { ok: true; bundle: MaterialSourceMap }
+  | { ok: false; error: string }
+
+const CHANNEL_PORTS: ReadonlyArray<[PbrChannel, MaterialOutputPort]> = [
+  ['baseColor', 'diffuse'],
+  ['normal', 'normal'],
+  ['roughness', 'roughness'],
+  ['metalness', 'metalness'],
+  ['ao', 'ao'],
+  ['height', 'height'],
+]
 
 const KEY_ALIASES: Record<string, string> = {
   diffuse: 'diffuse',
@@ -141,6 +159,22 @@ export function resolveMaterialOutput(
     ok: false,
     error: `Material folder "${cleanFolder}" does not provide a ${outputPort} map.`,
   }
+}
+
+export function resolveMaterialBundle(
+  metadata: MaterialMetadata,
+  folder: string,
+): ResolveMaterialBundleResult {
+  const cleanFolder = folder.trim()
+  if (!cleanFolder) {
+    return { ok: false, error: 'Material Input has an empty material folder path.' }
+  }
+  const bundle: MaterialSourceMap = {}
+  for (const [channel, port] of CHANNEL_PORTS) {
+    const resolved = resolveMaterialOutput(metadata, cleanFolder, port)
+    if (resolved.ok) bundle[channel] = resolved.source
+  }
+  return { ok: true, bundle }
 }
 
 export function isMaterialOutputPort(value: string): value is MaterialOutputPort {

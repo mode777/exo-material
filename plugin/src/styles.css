@@ -477,6 +477,10 @@ select {
   background: var(--exo-success);
 }
 
+.port-dot.kind-material {
+  background: var(--exo-accent);
+}
+
 .port-dot.kind-any {
   background: var(--exo-warning);
 }

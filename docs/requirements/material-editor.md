@@ -25,12 +25,12 @@ When the user saves a material project, the material editor SHALL send the curre
 
 ### Requirement: Provide the v1 node catalog
 
-The material editor SHALL provide procedural generator, image input, Material Input, filter/blend/color-ramp, math/channel, and Material Output nodes.
+The material editor SHALL provide procedural generator, image input, Material Input, filter/blend/color-ramp, math/channel, Compose Material and Decompose Material, and Material Output nodes, including a Material catalog category.
 
 #### Scenario: Author with the node catalog
 
 - **WHEN** the user builds a material graph
-- **THEN** the catalog exposes procedural generators (noise, Voronoi, gradients, patterns), image inputs, Material Input, filters/blends/color ramps, math/channel operations, and a Material Output node with typed inputs for Base Color / Diffuse, Normal (OpenGL), Roughness, Metalness, AO, and Height / Displacement
+- **THEN** the catalog exposes procedural generators (noise, Voronoi, gradients, patterns), image inputs, Material Input, filters/blends/color ramps, math/channel operations, Compose Material and Decompose Material under a Material category, and a Material Output node with typed inputs for Base Color / Diffuse, Normal (OpenGL), Roughness, Metalness, AO, and Height / Displacement
 
 #### Scenario: Blend Normal is available in the Blend category
 
@@ -62,15 +62,49 @@ The material editor SHALL provide a Blend Normal node that blends two OpenGL tan
 - **THEN** the Blend Normal node is planned and evaluated through the existing node registry and shader hook without framework or schema changes, and the Mix node keeps its color-only behavior
 
 ### Requirement: Expose a material folder as a stack and individual map outputs
-When a Material Input node references a workspace material folder containing `metadata.json` and map images, the material editor SHALL expose the full map stack and individual maps/channels as connectable image outputs.
+When a Material Input node references a workspace material folder containing `metadata.json` and map images, the material editor SHALL expose the full map stack, a resolved material bundle output, and individual maps/channels as connectable outputs.
 
 #### Scenario: Resolve a material folder
 - **WHEN** a Material Input node references a workspace folder containing `metadata.json` and map images
-- **THEN** the material editor exposes the full map stack and individual maps/channels as image outputs that can be connected to graph nodes
+- **THEN** the material editor exposes the full map stack, a `material` output with the resolved map bundle, and individual maps/channels as image outputs that can be connected to graph nodes
 
 #### Scenario: Decode packed ARM channels
 - **WHEN** the material metadata references a packed ARM map
 - **THEN** the Material Input exposes AO from the red channel, Roughness from the green channel, and Metalness from the blue channel
+
+#### Scenario: Material bundle output matches per-map outputs
+- **WHEN** a Material Input node's `material` output is used by a material consumer
+- **THEN** its resolved base color, normal, roughness, metalness, AO, and height maps match the node's per-map outputs, including ARM channel resolution, and maps missing from the folder are omitted from the bundle without error on the material output while direct per-map outputs keep reporting their existing missing-map errors
+
+### Requirement: Connect material ports only to material ports
+The node graph SHALL expose a `material` port kind that connects only to other `material` ports. Connections between a `material` port and a `color`, `gray`, or `normal` port SHALL be rejected in both directions with the existing invalid-connection/type error format.
+
+#### Scenario: Accept material-to-material connections
+- **WHEN** a material output is connected to a material input
+- **THEN** the connection is accepted by connection validation and the graph validates
+
+#### Scenario: Reject material and texture kind mismatches
+- **WHEN** a user attempts to connect a material output to a color, gray, or normal input, or a color, gray, or normal output to a material input
+- **THEN** the connection is rejected with the existing data-kind mismatch/invalid-connection error
+
+### Requirement: Compose and Decompose Material nodes
+The material editor SHALL provide **Compose Material** (`compose-material`, category `material`) and **Decompose Material** (`decompose-material`, category `material`) nodes that bundle and unbundle material channels.
+
+#### Scenario: Compose Material inputs and output
+- **WHEN** the user configures Compose Material
+- **THEN** it has a required Base Color / Diffuse color input, optional Normal, Roughness, Metalness, AO, and Height inputs, and one `material` output; a missing Base Color fails validation, and unconnected optional inputs are absent from the material bundle
+
+#### Scenario: Decompose Material input and outputs
+- **WHEN** the user configures Decompose Material
+- **THEN** it has one required `material` input and six ordered outputs (Diffuse color, Normal normal, Roughness, Metalness, AO, and Height gray); a Compose Material to Decompose Material connection preserves each connected channel
+
+#### Scenario: Missing Decompose Material channel
+- **WHEN** a downstream node consumes a Decompose Material output whose material channel is missing
+- **THEN** planning reports an actionable missing-map error instead of silently substituting another channel
+
+#### Scenario: Material category and inline previews
+- **WHEN** the node bundle loads and the user opens the node catalog
+- **THEN** Compose Material and Decompose Material self-register under a new Material category menu, Decompose Material renders a composite inline preview of its six outputs, Material Input's inline preview still shows its six maps, and Compose Material has no inline texture preview
 
 ### Requirement: Validate graph and sources before rendering or export
 If a graph or Material Input source is incomplete or invalid, then the material editor SHALL report the problem and block export.
@@ -416,7 +450,7 @@ requests are unavailable.
 
 ### Requirement: Introduce a Material Output node
 
-The material editor SHALL provide a Material Output node type (`material-output`) with typed input ports for Base Color / Diffuse (`color`, required), Normal (OpenGL) (`normal`), Roughness (`gray`), Metalness (`gray`), AO (`gray`), and Height / Displacement (`gray`). It SHALL have no output ports and no map selector parameter.
+The material editor SHALL provide a Material Output node type (`material-output`) with typed input ports for Base Color / Diffuse (`color`, required), Normal (OpenGL) (`normal`), Roughness (`gray`), Metalness (`gray`), AO (`gray`), Height / Displacement (`gray`), and a `material` input that is an alternative to the six individual map inputs. It SHALL have no output ports and no map selector parameter.
 
 #### Scenario: Connect different map types
 
@@ -432,6 +466,30 @@ The material editor SHALL provide a Material Output node type (`material-output`
 
 - **WHEN** the user connects outputs from procedural nodes, Material Input nodes, and image inputs to different ports on the same Material Output node
 - **THEN** all type-compatible ports can be connected independently on that single node
+
+### Requirement: Accept a material bundle on Material Output
+
+Material Output SHALL accept either the six individual map inputs or one connected `material` input. A connected `material` input SHALL satisfy the required Base Color / Diffuse requirement; mixing the `material` input with any individual map connection SHALL report an actionable validation error and block preview and export; direct map connections SHALL behave unchanged. For each output slot, a connected `material` input SHALL resolve the corresponding bundle channel, missing optional channels SHALL use the existing neutral defaults, and a missing Base Color SHALL report an actionable error.
+
+#### Scenario: Material input satisfies Base Color
+
+- **WHEN** Material Output has only its `material` input connected to a material source
+- **THEN** validation accepts the graph and does not report missing Base Color; an unconnected Material Output still reports the missing required Base Color input
+
+#### Scenario: Mixing material and individual map connections fails validation
+
+- **WHEN** Material Output has both its `material` input and any individual map input connected
+- **THEN** validation reports an actionable mixing error and blocks preview and export
+
+#### Scenario: Material-supplied slots resolve and default like direct connections
+
+- **WHEN** Material Output uses its `material` input and the bundle provides some or all channels
+- **THEN** preview map options and sphere planning include material-supplied slots, each output slot resolves its bundle channel, missing optional channels use the existing neutral defaults without error, missing Base Color reports an actionable error, and preview, sphere, and export treat material-supplied slots like directly connected slots
+
+#### Scenario: Equivalent map sets preserve existing behavior
+
+- **WHEN** a material-connected graph supplies the same set of maps as an equivalent directly connected graph
+- **THEN** preview, sphere, export filenames, `metadata.json`, and schema v1 project data remain unchanged
 
 ### Requirement: Validate Material Output structure
 
@@ -760,7 +818,7 @@ The graph editor toolbar SHALL present one add menu button per node category wit
 #### Scenario: Show one button per category instead of a single dropdown
 
 - **WHEN** the graph editor renders its toolbar
-- **THEN** the previous node-type select and separate **Add node** button are absent, and category buttons for Generator, Input, Filter, Blend, Ramp, Math, Channel, and Output are available
+- **THEN** the previous node-type select and separate **Add node** button are absent, and category buttons for Generator, Input, Filter, Blend, Ramp, Math, Channel, Material, and Output are available
 
 #### Scenario: Open a category to see only its nodes
 

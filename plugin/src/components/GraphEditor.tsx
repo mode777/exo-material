@@ -99,6 +99,7 @@ const ADD_NODE_CATEGORIES: ReadonlyArray<{ category: NodeCategory; label: string
   { category: 'ramp', label: 'Ramp' },
   { category: 'math', label: 'Math' },
   { category: 'channel', label: 'Channel' },
+  { category: 'material', label: 'Material' },
   { category: 'output', label: 'Output' },
 ]
 

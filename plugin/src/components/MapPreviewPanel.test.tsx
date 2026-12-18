@@ -131,4 +131,51 @@ describe('MapPreviewPanel', () => {
     })
     expect(mocks.renderProject).not.toHaveBeenCalled()
   })
+
+  it('offers material-supplied output slots as preview maps', async () => {
+    const project: MaterialProject = {
+      schemaVersion: 1,
+      nodes: [
+        {
+          id: 'mat',
+          type: 'material',
+          x: 0,
+          y: 0,
+          params: { folder: '/rocks' },
+        },
+        {
+          id: 'compose',
+          type: 'compose-material',
+          x: 120,
+          y: 0,
+          params: {},
+        },
+        { id: 'out', type: 'material-output', x: 300, y: 0, params: {} },
+      ],
+      connections: [
+        {
+          id: 'c1',
+          from: { nodeId: 'mat', portId: 'diffuse' },
+          to: { nodeId: 'compose', portId: 'baseColor' },
+        },
+        {
+          id: 'c2',
+          from: { nodeId: 'mat', portId: 'roughness' },
+          to: { nodeId: 'compose', portId: 'roughness' },
+        },
+        {
+          id: 'c3',
+          from: { nodeId: 'compose', portId: 'material' },
+          to: { nodeId: 'out', portId: 'material' },
+        },
+      ],
+      exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+    }
+    render(<MapPreviewPanel project={project} workspace={workspace} />)
+    const optionValues = [...screen.getByLabelText('Preview map').querySelectorAll('option')].map(
+      (option) => option.value,
+    )
+    expect(optionValues).toEqual(['baseColor', 'roughness'])
+    await waitFor(() => expect(mocks.renderProject).toHaveBeenCalledWith(project, 'baseColor', workspace))
+  })
 })

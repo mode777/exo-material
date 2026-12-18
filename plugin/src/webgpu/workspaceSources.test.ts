@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { getNodeRegistration } from '../framework/nodeRegistry'
 import {
   isMaterialOutputPort,
   normalizeMapKey,
   parseMaterialMetadataText,
+  resolveMaterialBundle,
   resolveMaterialOutput,
 } from '../nodes/materialMetadata'
 import { imageMimeType, joinWorkspacePath } from './workspaceSources'
@@ -127,6 +129,77 @@ describe('workspace source metadata resolution', () => {
     const missingMap = resolveMaterialOutput(diffuseOnly.metadata, '/folder', 'roughness')
     expect(missingMap.ok).toBe(false)
     if (!missingMap.ok) expect(missingMap.error).toContain('does not provide a roughness map')
+  })
+
+  it('resolves a material output bundle matching per-map outputs including ARM channels', () => {
+    const parsed = parseMaterialMetadataText(REFERENCE_METADATA)
+    if (!parsed.ok) throw new Error(parsed.error)
+    const folder = '/PolyHaven/rock_face_03'
+    const bundle = resolveMaterialBundle(parsed.metadata, folder)
+    expect(bundle.ok).toBe(true)
+    if (!bundle.ok) return
+    expect(bundle.bundle).toEqual({
+      baseColor: { path: `${folder}/rock_face_03_diff_2k.jpg` },
+      normal: { path: `${folder}/rock_face_03_nor_gl_2k.jpg` },
+      roughness: { path: `${folder}/rock_face_03_arm_2k.jpg`, channel: 'g' },
+      metalness: { path: `${folder}/rock_face_03_arm_2k.jpg`, channel: 'b' },
+      ao: { path: `${folder}/rock_face_03_arm_2k.jpg`, channel: 'r' },
+      height: { path: `${folder}/rock_face_03_disp_2k.jpg` },
+    })
+    for (const [channel, port] of [
+      ['baseColor', 'diffuse'],
+      ['normal', 'normal'],
+      ['roughness', 'roughness'],
+      ['metalness', 'metalness'],
+      ['ao', 'ao'],
+      ['height', 'height'],
+    ] as const) {
+      const direct = resolveMaterialOutput(parsed.metadata, folder, port)
+      expect(direct.ok).toBe(true)
+      if (direct.ok) expect(bundle.bundle[channel]).toEqual(direct.source)
+    }
+  })
+
+  it('omits maps missing from a material folder on the material bundle without error', async () => {
+    const diffuseOnly = parseMaterialMetadataText(
+      '{"selection":{"maps":[{"key":"Diffuse","file":"diffuse.jpg"}]}}',
+    )
+    if (!diffuseOnly.ok) throw new Error(diffuseOnly.error)
+    const bundle = resolveMaterialBundle(diffuseOnly.metadata, '/folder')
+    expect(bundle).toEqual({
+      ok: true,
+      bundle: { baseColor: { path: '/folder/diffuse.jpg' } },
+    })
+
+    const registration = getNodeRegistration('material')
+    const materialSource = registration?.materialSource
+    const source = registration?.source
+    if (!materialSource || !source) throw new Error('Material Input hooks are missing')
+    const workspace = {
+      readText: async (path: string) => ({
+        path,
+        version: 'v1',
+        text: JSON.stringify({
+          selection: { maps: [{ key: 'Diffuse', file: 'diffuse.jpg' }] },
+        }),
+      }),
+    }
+    await expect(
+      materialSource({
+        nodeId: 'mat',
+        portId: 'material',
+        params: { folder: '/folder' },
+        workspace,
+      }),
+    ).resolves.toEqual({ baseColor: { path: '/folder/diffuse.jpg' } })
+    await expect(
+      source({
+        nodeId: 'mat',
+        portId: 'roughness',
+        params: { folder: '/folder' },
+        workspace,
+      }),
+    ).rejects.toThrow(/does not provide a roughness map/)
   })
 
   it('detects supported image MIME types', () => {

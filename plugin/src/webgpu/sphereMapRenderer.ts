@@ -1,8 +1,10 @@
 // WebGPU remains the only backend for PBR sphere map generation. Node shaders
 // run at the project export resolution target (1k/2k/4k with the 1k fallback),
 // and only the bounded display readback leaves WebGPU.
-import { getNodeRegistration } from '../framework/nodeRegistry'
-import { getDefaultRgbaForChannel } from '../framework/outputNode'
+import {
+  findOutputSlotByChannel,
+  getDefaultRgbaForChannel,
+} from '../framework/outputNode'
 import type { MaterialProject } from '../graph/types'
 import type { SphereMapPixels } from '../sphere/types'
 import { DEFAULT_SPHERE_ORBIT, type SphereOrbit } from './pbrOrbit'
@@ -13,13 +15,17 @@ import {
   type SphereMap,
   type SpherePlan,
 } from './pbrPlan'
+import {
+  resolveStepImageSource,
+  type MaterialSourceCache,
+} from './materialStepSource'
 import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
 import {
   imageMimeType,
   type ImageChannel,
   type PreviewWorkspaceReader,
 } from './workspaceSources'
-import type { PreviewStep } from './graphPlan'
+import { stepTextureKey, type PreviewStep } from './graphPlan'
 
 export const SPHERE_PREVIEW_MAP_SIZE = 512
 
@@ -276,8 +282,10 @@ export class SphereMapRenderer {
     this.destroyTransient()
     const previewSize = Math.min(SPHERE_PREVIEW_MAP_SIZE, plan.resolution)
     const encoder = this.device.createCommandEncoder()
+    const sourceCache: MaterialSourceCache = new Map()
+    const missingTextures = new Map<string, string>()
     for (const step of plan.steps) {
-      await this.renderStep(encoder, step, workspace)
+      await this.renderStep(encoder, step, workspace, sourceCache, missingTextures)
     }
 
     const readbacks = new Map<
@@ -288,7 +296,13 @@ export class SphereMapRenderer {
       const textureKey = plan.maps[map]
       if (!textureKey) continue
       const source = this.textures.get(textureKey)
-      if (!source) throw new Error(`Sphere map output texture for "${map}" was not produced.`)
+      if (!source) {
+        const missingMessage = missingTextures.get(textureKey)
+        if (missingMessage && findOutputSlotByChannel(map)?.optional) continue
+        throw new Error(
+          missingMessage ?? `Sphere map output texture for "${map}" was not produced.`,
+        )
+      }
       const previewTexture = this.device.createTexture({
         size: [previewSize, previewSize, 1],
         format: 'rgba8unorm',
@@ -349,15 +363,16 @@ export class SphereMapRenderer {
     encoder: GPUCommandEncoder,
     step: PreviewStep,
     workspace: PreviewWorkspaceReader | null,
+    sourceCache: MaterialSourceCache,
+    missingTextures: Map<string, string>,
   ): Promise<void> {
-    const registration = getNodeRegistration(step.nodeType)
-    if (registration?.source) {
-      const source = await registration.source({
-        nodeId: step.nodeId,
-        portId: step.portId,
-        params: step.params,
-        workspace,
-      })
+    const resolvedSource = await resolveStepImageSource(step, workspace, sourceCache)
+    if (resolvedSource.status === 'missing') {
+      missingTextures.set(stepTextureKey(step), resolvedSource.message)
+      return
+    }
+    if (resolvedSource.status === 'source') {
+      const source = resolvedSource.source
       const sourceTexture = await this.loadSourceTexture(source.path, workspace)
       const target = this.createOutputTexture(step)
       const pipeline = await this.getSourcePipeline(source.channel)
@@ -432,7 +447,7 @@ export class SphereMapRenderer {
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     })
     const resource: TextureResource = { texture, view: texture.createView() }
-    this.textures.set(`${step.nodeId}:${step.portId}`, resource)
+    this.textures.set(stepTextureKey(step), resource)
     return resource
   }
 

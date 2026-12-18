@@ -277,3 +277,94 @@ describe('buildPreviewPlan', () => {
     expect(shader.code).toContain('@binding(4) var tex2: texture_2d<f32>;')
   })
 })
+
+describe('buildPreviewPlan with material connections', () => {
+  const channelConnections = [
+    ['baseColor', 'diffuse'],
+    ['normal', 'normal'],
+    ['roughness', 'roughness'],
+    ['metalness', 'metalness'],
+    ['ao', 'ao'],
+    ['height', 'height'],
+  ] as const
+
+  function materialProject(channels: readonly (readonly [string, string])[] = channelConnections) {
+    return project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('out', 'material-output'),
+      ],
+      [
+        ...channels.map(([inputPort, matPort], index) =>
+          connect(`c${index + 1}`, 'mat', matPort, 'compose', inputPort),
+        ),
+        connect('cm', 'compose', 'material', 'out', 'material'),
+      ],
+    )
+  }
+
+  it('resolves all six Material Output slots from a material connection', () => {
+    const graph = materialProject()
+    for (const [map, matPort] of channelConnections) {
+      const plan = expectPlan(buildPreviewPlan(graph, map))
+      expect(plan.outputTextureKey).toBe(`mat:${matPort}`)
+      expect(plan.steps.map((step) => `${step.nodeId}:${step.portId}`)).toEqual([
+        `mat:${matPort}`,
+      ])
+    }
+  })
+
+  it('uses defaults for missing optional material channels and lists material-supplied preview maps', () => {
+    const graph = materialProject([['baseColor', 'diffuse']])
+    expect(getPreviewMapOutputs(graph)).toEqual([
+      { map: 'baseColor', label: 'Base Color / Diffuse' },
+    ])
+    for (const map of ['normal', 'roughness', 'metalness', 'ao', 'height']) {
+      expect(expectPlan(buildPreviewPlan(graph, map))).toEqual({
+        map,
+        outputTextureKey: null,
+        resolution: PREVIEW_SIZE,
+        steps: [],
+      })
+    }
+    const allMaps = materialProject()
+    expect(getPreviewMapOutputs(allMaps)).toEqual([
+      { map: 'baseColor', label: 'Base Color / Diffuse' },
+      { map: 'normal', label: 'Normal (OpenGL)' },
+      { map: 'roughness', label: 'Roughness' },
+      { map: 'metalness', label: 'Metalness' },
+      { map: 'ao', label: 'AO' },
+      { map: 'height', label: 'Height / Displacement' },
+    ])
+  })
+
+  it('reports a missing Base Color map for material-connected output', () => {
+    const graph = materialProject([])
+    const result = buildPreviewPlan(graph, 'baseColor')
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.error).toMatch(/Base Color/)
+  })
+
+  it('reports an actionable error when consuming a missing Decompose Material channel', () => {
+    const graph = project(
+      [
+        node('mat', 'material'),
+        node('compose', 'compose-material'),
+        node('decompose', 'decompose-material'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'compose', 'baseColor'),
+        connect('c2', 'compose', 'material', 'decompose', 'material'),
+        connect('c3', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c4', 'decompose', 'height', 'out', 'height'),
+      ],
+    )
+    const result = buildPreviewPlan(graph, 'height')
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.error).toMatch(/Missing material channel "height"/)
+    }
+  })
+})
