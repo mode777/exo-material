@@ -1,4 +1,5 @@
 import { listNodeDefinitions } from '../framework/nodeRegistry'
+import { resolvePortKind } from '../framework/nodeUtils'
 import { findPort, getNodeDefinition } from './catalog'
 import type {
   GraphConnection,
@@ -63,12 +64,14 @@ export function portConnectionError(
   const targetPort = findPort(targetDefinition, 'input', to.portId)
   if (!targetPort) return `Node "${targetNode.id}" has no input port "${to.portId}".`
 
-  if (sourcePort.kind === 'any') {
+  const sourceKind = resolvePortKind(sourcePort, sourceNode.params, sourceDefinition)
+  const targetKind = resolvePortKind(targetPort, targetNode.params, targetDefinition)
+  if (sourceKind === 'any') {
     return `Output port "${from.portId}" has no concrete data kind.`
   }
 
-  if (sourcePort.kind !== targetPort.kind) {
-    return `Cannot connect ${sourcePort.kind} output "${sourcePort.label}" to ${targetPort.kind} input "${targetPort.label}".`
+  if (sourceKind !== targetKind) {
+    return `Cannot connect ${sourceKind} output "${sourcePort.label}" to ${targetKind} input "${targetPort.label}".`
   }
   return null
 }
@@ -271,17 +274,23 @@ export function validateProject(project: MaterialProject): ValidationIssue[] {
     if (!definition) continue
     const countFor = (portId: string): number => incomingCounts.get(`${node.id}:${portId}`) ?? 0
     const materialSatisfiedInputIds = new Set<string>()
+    const inputKinds = new Map(
+      definition.inputs.map((input) => [input.id, resolvePortKind(input, node.params, definition)]),
+    )
     for (const input of definition.inputs) {
-      if (input.kind !== MATERIAL_PORT_KIND || countFor(input.id) === 0) continue
+      if (inputKinds.get(input.id) !== MATERIAL_PORT_KIND || countFor(input.id) === 0) continue
       const bindingValues = new Set(Object.values(input.materialChannels ?? {}))
       const boundInputs = definition.inputs.filter(
-        (candidate) => candidate.kind !== MATERIAL_PORT_KIND && bindingValues.has(candidate.id),
+        (candidate) =>
+          inputKinds.get(candidate.id) !== MATERIAL_PORT_KIND && bindingValues.has(candidate.id),
       )
       for (const boundInput of boundInputs) materialSatisfiedInputIds.add(boundInput.id)
       const conflictCandidates =
         boundInputs.length > 0
           ? boundInputs
-          : definition.inputs.filter((candidate) => candidate.kind !== MATERIAL_PORT_KIND)
+          : definition.inputs.filter(
+              (candidate) => inputKinds.get(candidate.id) !== MATERIAL_PORT_KIND,
+            )
       const conflicts = conflictCandidates.filter((candidate) => countFor(candidate.id) > 0)
       if (conflicts.length > 0) {
         add(
@@ -298,7 +307,12 @@ export function validateProject(project: MaterialProject): ValidationIssue[] {
       const key = `${node.id}:${input.id}`
       const count = incomingCounts.get(key) ?? 0
       if (count === 0 && !input.optional) {
-        if (input.kind !== MATERIAL_PORT_KIND && materialSatisfiedInputIds.has(input.id)) continue
+        if (
+          inputKinds.get(input.id) !== MATERIAL_PORT_KIND &&
+          materialSatisfiedInputIds.has(input.id)
+        ) {
+          continue
+        }
         add(
           'error',
           'missing-required-input',

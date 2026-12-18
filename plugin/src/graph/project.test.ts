@@ -11,6 +11,7 @@ import {
   updateNodeParams,
 } from './project'
 import { createEmptyProject, defaultParams, getNodeDefinition } from './catalog'
+import { validateProject } from './validate'
 import type { MaterialProject } from './types'
 
 function validProject(): MaterialProject {
@@ -88,6 +89,72 @@ describe('project parse and serialize', () => {
       resolution: '4k',
       format: 'png',
       jpgQuality: 0.75,
+    })
+  })
+
+  it('fills missing Mix parameter defaults while preserving legacy opacity data and schema v1', () => {
+    const result = parseProjectText(
+      JSON.stringify({
+        schemaVersion: 1,
+        nodes: [
+          { id: 'mix', type: 'mix', x: 10, y: 20, params: { opacity: 0.75 } },
+          {
+            id: 'out',
+            type: 'material-output',
+            x: 300,
+            y: 20,
+            params: defaultParams(getNodeDefinition('material-output')!),
+          },
+        ],
+        connections: [
+          {
+            id: 'c1',
+            from: { nodeId: 'mat', portId: 'diffuse' },
+            to: { nodeId: 'out', portId: 'baseColor' },
+          },
+        ],
+        exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+      }),
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.project.schemaVersion).toBe(1)
+    expect(result.project.nodes[0]).toEqual({
+      id: 'mix',
+      type: 'mix',
+      x: 10,
+      y: 20,
+      params: {
+        dataType: 'color',
+        blendType: 'mix',
+        clampFactor: 'on',
+        clampResult: 'off',
+        opacity: 0.75,
+      },
+    })
+    expect(
+      validateProject(result.project).some(
+        (issue) => issue.code === 'invalid-param' && issue.nodeId === 'mix',
+      ),
+    ).toBe(false)
+  })
+
+  it('parses Mix nodes with no saved parameters using the new defaults', () => {
+    const result = parseProjectText(
+      JSON.stringify({
+        schemaVersion: 1,
+        nodes: [{ id: 'mix', type: 'mix', x: 10, y: 20, params: {} }],
+        connections: [],
+        exportSettings: { resolution: '2k', format: 'jpg', jpgQuality: 0.9 },
+      }),
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.project.nodes[0].params).toEqual({
+      dataType: 'color',
+      blendType: 'mix',
+      clampFactor: 'on',
+      clampResult: 'off',
     })
   })
 

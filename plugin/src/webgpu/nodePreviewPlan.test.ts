@@ -248,6 +248,57 @@ describe('buildNodePreviewPlan', () => {
     if (!result.ok) expect(result.error).toMatch(/Missing material channel "normal"/)
   })
 
+  it('plans Mix previews for Color, Float and Normal data types with Factor bindings', () => {
+    const colorGraph = project(
+      [node('mat', 'material'), node('mix', 'mix')],
+      [
+        connect('c1', 'mat', 'diffuse', 'mix', 'a'),
+        connect('c2', 'mat', 'diffuse', 'mix', 'b'),
+      ],
+    )
+    const color = buildNodePreviewPlan(colorGraph, 'mix')
+    expect(color.ok).toBe(true)
+    if (!color.ok) throw new Error(color.error)
+    expect(color.outputs).toEqual([{ portId: 'out', textureKey: 'mix:out' }])
+    expect(color.steps.find((step) => step.nodeId === 'mix')?.inputs).toEqual({
+      a: 'mat:diffuse',
+      b: 'mat:diffuse',
+      factor: null,
+    })
+
+    const normalGraph = project(
+      [node('mat', 'material'), node('mix', 'mix', { dataType: 'normal' })],
+      [
+        connect('c1', 'mat', 'normal', 'mix', 'a'),
+        connect('c2', 'mat', 'normal', 'mix', 'b'),
+        connect('c3', 'mat', 'roughness', 'mix', 'factor'),
+      ],
+    )
+    const normal = buildNodePreviewPlan(normalGraph, 'mix')
+    expect(normal.ok).toBe(true)
+    if (!normal.ok) throw new Error(normal.error)
+    expect(normal.outputs).toEqual([{ portId: 'out', textureKey: 'mix:out' }])
+    const normalStep = normal.steps.find((step) => step.nodeId === 'mix')
+    expect(normalStep?.params.dataType).toBe('normal')
+    expect(normalStep?.inputs).toEqual({
+      a: 'mat:normal',
+      b: 'mat:normal',
+      factor: 'mat:roughness',
+    })
+
+    const grayGraph = project(
+      [node('mat', 'material'), node('mix', 'mix', { dataType: 'gray' })],
+      [
+        connect('c1', 'mat', 'roughness', 'mix', 'a'),
+        connect('c2', 'mat', 'metalness', 'mix', 'b'),
+      ],
+    )
+    const gray = buildNodePreviewPlan(grayGraph, 'mix')
+    expect(gray.ok).toBe(true)
+    if (!gray.ok) throw new Error(gray.error)
+    expect(gray.outputs).toEqual([{ portId: 'out', textureKey: 'mix:out' }])
+  })
+
   it('does not offer a texture preview for Compose Material', () => {
     const graph = project([node('compose', 'compose-material')])
     const result = buildNodePreviewPlan(graph, 'compose')

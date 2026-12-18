@@ -1,4 +1,5 @@
 import { getDefaultOutputDefinition, findOutputSlot, getRegisteredOutputSlots } from '../framework/outputNode'
+import { resolvePortKind } from '../framework/nodeUtils'
 import { getNodeDefinition as getRegisteredNodeDefinition, listNodeDefinitions } from '../framework/nodeRegistry'
 import { PROJECT_SCHEMA_VERSION } from './types'
 import type {
@@ -142,16 +143,24 @@ export function findPort(
   )
 }
 
-const TEXTURE_OUTPUT_KINDS: ReadonlySet<PortDefinition['kind']> = new Set([
+const TEXTURE_OUTPUT_KINDS: ReadonlySet<PortKind> = new Set([
   'color',
   'gray',
   'normal',
 ])
 
-export function getTextureOutputPorts(definition: NodeDefinition): PortDefinition[] {
-  return definition.outputs.filter((port) => TEXTURE_OUTPUT_KINDS.has(port.kind))
+export function getTextureOutputPorts(
+  definition: NodeDefinition,
+  params: ParamValues = defaultParams(definition),
+): PortDefinition[] {
+  return definition.outputs.filter((port) =>
+    TEXTURE_OUTPUT_KINDS.has(resolvePortKind(port, params, definition) as PortKind),
+  )
 }
 
-export function isPreviewableDefinition(definition: NodeDefinition): boolean {
-  return getTextureOutputPorts(definition).length > 0
+export function isPreviewableDefinition(
+  definition: NodeDefinition,
+  params?: ParamValues,
+): boolean {
+  return getTextureOutputPorts(definition, params).length > 0
 }

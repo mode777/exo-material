@@ -105,30 +105,73 @@ const EXPECTED_DEFINITIONS: NodeDefinition[] = [
     type: 'mix',
     label: 'Mix',
     category: 'blend',
-    description: 'Blends two color images.',
+    description: 'Blends two inputs with Blender-style mix modes, scalar mixing, or normal blending.',
     inputs: [
-      { id: 'a', label: 'A', kind: 'color' },
-      { id: 'b', label: 'B', kind: 'color' },
-      { id: 'factor', label: 'Factor', kind: 'gray' },
+      { id: 'a', label: 'A', kind: 'any', kindFromParam: 'dataType' },
+      { id: 'b', label: 'B', kind: 'any', kindFromParam: 'dataType' },
+      { id: 'factor', label: 'Factor', kind: 'gray', optional: true },
     ],
-    outputs: [{ id: 'out', label: 'Output', kind: 'color' }],
+    outputs: [{ id: 'out', label: 'Output', kind: 'any', kindFromParam: 'dataType' }],
     params: [
-      { key: 'opacity', label: 'Opacity', type: 'number', defaultValue: 0.5, min: 0, max: 1, step: 0.05 },
-    ],
-  },
-  {
-    type: 'blend-normal',
-    label: 'Blend Normal',
-    category: 'blend',
-    description: 'Blends two normal maps with angle-corrected Reoriented Normal Mapping.',
-    inputs: [
-      { id: 'a', label: 'A', kind: 'normal' },
-      { id: 'b', label: 'B', kind: 'normal' },
-      { id: 'factor', label: 'Factor', kind: 'gray' },
-    ],
-    outputs: [{ id: 'out', label: 'Output', kind: 'normal' }],
-    params: [
-      { key: 'opacity', label: 'Opacity', type: 'number', defaultValue: 0.5, min: 0, max: 1, step: 0.05 },
+      {
+        key: 'dataType',
+        label: 'Data Type',
+        type: 'select',
+        defaultValue: 'color',
+        options: [
+          { value: 'color', label: 'Color' },
+          { value: 'gray', label: 'Float' },
+          { value: 'normal', label: 'Normal' },
+        ],
+      },
+      {
+        key: 'blendType',
+        label: 'Blend Type',
+        type: 'select',
+        defaultValue: 'mix',
+        options: [
+          { value: 'mix', label: 'Mix' },
+          { value: 'darken', label: 'Darken' },
+          { value: 'multiply', label: 'Multiply' },
+          { value: 'burn', label: 'Burn' },
+          { value: 'lighten', label: 'Lighten' },
+          { value: 'screen', label: 'Screen' },
+          { value: 'overlay', label: 'Overlay' },
+          { value: 'soft-light', label: 'Soft Light' },
+          { value: 'hard-light', label: 'Hard Light' },
+          { value: 'difference', label: 'Difference' },
+          { value: 'exclusion', label: 'Exclusion' },
+          { value: 'hue', label: 'Hue' },
+          { value: 'saturation', label: 'Saturation' },
+          { value: 'color', label: 'Color' },
+          { value: 'value', label: 'Value' },
+          { value: 'divide', label: 'Divide' },
+          { value: 'add', label: 'Add' },
+          { value: 'subtract', label: 'Subtract' },
+          { value: 'linear-light', label: 'Linear Light' },
+          { value: 'dodge', label: 'Dodge' },
+        ],
+      },
+      {
+        key: 'clampFactor',
+        label: 'Clamp Factor',
+        type: 'select',
+        defaultValue: 'on',
+        options: [
+          { value: 'on', label: 'On' },
+          { value: 'off', label: 'Off' },
+        ],
+      },
+      {
+        key: 'clampResult',
+        label: 'Clamp Result',
+        type: 'select',
+        defaultValue: 'off',
+        options: [
+          { value: 'on', label: 'On' },
+          { value: 'off', label: 'Off' },
+        ],
+      },
     ],
   },
   {
@@ -352,6 +395,13 @@ describe('built-in node bundle', () => {
         definition.params.map((param) => param.key),
       )
     }
+    expect(defaultParams(getNodeDefinition('mix')!)).toEqual({
+      dataType: 'color',
+      blendType: 'mix',
+      clampFactor: 'on',
+      clampResult: 'off',
+    })
+    expect(getNodeDefinition('blend-normal')).toBeUndefined()
   })
 
   it('registers shader hooks for procedural nodes and source hooks for input nodes', () => {
@@ -362,7 +412,6 @@ describe('built-in node bundle', () => {
       'checker',
       'blur',
       'mix',
-      'blend-normal',
       'color-ramp',
       'math',
       'channel-split',

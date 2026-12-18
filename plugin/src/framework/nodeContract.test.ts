@@ -80,6 +80,7 @@ describe('node extension contract', () => {
         params: {},
         portId: 'out',
         resolution: 256,
+        inputs: {},
       }).uniforms,
     ).toHaveLength(16)
   })

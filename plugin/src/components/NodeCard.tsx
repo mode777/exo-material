@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
+import { resolvePortKind } from '../framework/nodeUtils'
 import type { GraphNode, NodeDefinition, ParamDefinition, ParamValue } from '../graph/types'
 import type { NodePreviewImage } from '../webgpu/nodePreviewRenderer'
 import type { NodePreviewState } from '../webgpu/nodePreviewController'
@@ -258,7 +259,10 @@ export function NodeCard({
                   onPortClick(port.id, 'input')
                 }}
               >
-                <span className={`port-dot kind-${port.kind}`} aria-hidden="true" />
+                <span
+                  className={`port-dot kind-${resolvePortKind(port, node.params, definition)}`}
+                  aria-hidden="true"
+                />
                 <span className="port-label">
                   {port.label}
                   {port.optional ? ' (optional)' : ''}
@@ -302,7 +306,10 @@ export function NodeCard({
                   </span>
                 ) : null}
                 <span className="port-label">{port.label}</span>
-                <span className={`port-dot kind-${port.kind}`} aria-hidden="true" />
+                <span
+                  className={`port-dot kind-${resolvePortKind(port, node.params, definition)}`}
+                  aria-hidden="true"
+                />
               </button>
             )
           })}

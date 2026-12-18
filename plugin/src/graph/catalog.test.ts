@@ -24,7 +24,6 @@ describe('node catalog', () => {
       'material',
       'blur',
       'mix',
-      'blend-normal',
       'color-ramp',
       'math',
       'channel-split',
@@ -139,6 +138,26 @@ describe('node catalog', () => {
     expect(getTextureOutputPorts(materialOutput)).toEqual([])
     expect(isPreviewableDefinition(materialOutput)).toBe(false)
     expect(getNodeDefinition('map-output')).toBeUndefined()
+
+    const mix = getNodeDefinition('mix')
+    if (!mix) throw new Error('Missing Mix definition')
+    expect(defaultParams(mix)).toEqual({
+      dataType: 'color',
+      blendType: 'mix',
+      clampFactor: 'on',
+      clampResult: 'off',
+    })
+    expect(getTextureOutputPorts(mix).map((port) => port.id)).toEqual(['out'])
+    expect(getTextureOutputPorts(mix, { dataType: 'gray' }).map((port) => port.id)).toEqual(['out'])
+    expect(getTextureOutputPorts(mix, { dataType: 'normal' }).map((port) => port.id)).toEqual([
+      'out',
+    ])
+    expect(isPreviewableDefinition(mix)).toBe(true)
+  })
+
+  it('omits blend-normal from the catalog', () => {
+    expect(getNodeDefinition('blend-normal')).toBeUndefined()
+    expect(NODE_DEFINITIONS.map((definition) => definition.type)).not.toContain('blend-normal')
   })
 
   it('provides shared default RGBA map constants', () => {

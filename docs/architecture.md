@@ -27,12 +27,13 @@ Framework shared contracts live in:
 - `plugin/src/framework/nodeRegistry.ts`: active registry, `registerNode`,
   `getNodeRegistration`, `getNodeDefinition`, `listNodeDefinitions`, and
   isolated/reset registry helpers for tests.
-- `plugin/src/framework/nodeUtils.ts`: generic parameter and path helpers shared
-  by nodes.
+- `plugin/src/framework/nodeUtils.ts`: generic parameter, path, and port-kind
+  resolution helpers shared by framework modules and nodes.
 - `plugin/src/framework/workspacePicker.ts`: generic shell picker error mapping
   and file-selection helper consumed by parameter action handlers.
 - `plugin/src/framework/materialChannels.ts`: generic material-channel resolver
-  used by validation, preview, node preview, sphere, and export planning.
+  used by validation, preview, node preview, sphere, and export planning. It uses
+  the shared `resolvePortKind` helper to classify texture and material ports.
 - `plugin/src/framework/outputNode.ts`: generic output-node and output-slot
   discovery consumed by project defaults, validation, preview, sphere, and
   export code.
@@ -113,10 +114,12 @@ A registration includes:
   category, description, inputs, outputs, params, and optional output-node
   capability). Framework catalog, validation, and editor menus read this through
   the registry.
-- **`shader`** (optional): receives `{ params, portId, resolution }` and returns
-  `{ fragmentBody, uniforms }`. The framework wraps the fragment with its common
-  vertex shader, `Params` uniform struct, texture declarations, and pipeline
-  dispatch.
+- **`shader`** (optional): receives `{ params, portId, resolution, inputs }` and
+  returns `{ fragmentBody, uniforms }`. `inputs` is the step's input-binding map
+  (`portId` → texture key or `null` for an unconnected optional input), so hooks
+  can emit constant defaults when an optional input has no texture binding. The
+  framework wraps the fragment with its common vertex shader, `Params` uniform
+  struct, texture declarations, and pipeline dispatch.
 - **`source`** (optional): receives `{ nodeId, portId, params, workspace }`,
   where `workspace` is the framework workspace text-reader contract, and returns
   `{ path, channel? }` for a leaf workspace image source. The framework keeps
@@ -138,6 +141,25 @@ A node is evaluable when its registration has a `source`, `materialSource`, or
 `shader` hook and the requested output port exists, or when an output port is
 routed through material channel bindings. Otherwise planning reports the
 existing unsupported-node error without rendering.
+
+## Parameter-driven port kinds
+
+`PortDefinition.kind` may be `'any'` with an optional `kindFromParam` naming a
+select parameter on the same node definition. `resolvePortKind` in
+`plugin/src/framework/nodeUtils.ts` resolves static kinds directly and resolves
+`'any'` ports from the named select parameter's node value, falling back to the
+select parameter's default value and then to `'any'` when the metadata, value, or
+option is unknown or invalid. Dynamic ports are resolved per node instance with
+that node's params and the registered definition.
+
+The shared resolver drives every port-kind consumer: connection validation in
+`plugin/src/graph/validate.ts`, catalog texture-output and previewability checks
+in `plugin/src/graph/catalog.ts`, material-channel classification in
+`plugin/src/framework/materialChannels.ts`, node-card port-dot kind classes, and
+node-preview planning. For example, the Mix (`mix`) node declares its `A`, `B`,
+and `Output` ports as `kind: 'any'` with `kindFromParam: 'dataType'`, so its
+ports resolve to `color`, `gray`, or `normal` from the selected Data Type while
+its optional `Factor` input stays `gray`.
 
 ## Material port and channel contract
 

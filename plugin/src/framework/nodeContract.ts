@@ -45,6 +45,7 @@ export interface ShaderEvaluationContext {
   params: ParamValues
   portId: string
   resolution: number
+  inputs: Record<string, string | null>
 }
 
 export interface NodeShaderContribution {
