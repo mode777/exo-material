@@ -6,7 +6,12 @@ import {
   resolveStepImageSource,
   type MaterialSourceCache,
 } from './materialStepSource'
-import { generateNodeShader, generateSourceShader, shaderPipelineCacheKey } from './shaderGen'
+import {
+  createNodeShaderPipelineLayout,
+  generateNodeShader,
+  generateSourceShader,
+  shaderPipelineCacheKey,
+} from './shaderGen'
 import {
   imageMimeType,
   type ImageChannel,
@@ -452,8 +457,9 @@ export class NodePreviewRenderer implements NodePreviewEngine {
     const created = (async () => {
       try {
         const module = device.createShaderModule({ code: shader.code })
+        const layout = createNodeShaderPipelineLayout(device, shader.inputs.length)
         return await device.createRenderPipelineAsync({
-          layout: 'auto',
+          layout,
           vertex: { module, entryPoint: 'vs' },
           fragment: {
             module,

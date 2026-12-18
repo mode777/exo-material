@@ -119,7 +119,16 @@ A registration includes:
   (`portId` → texture key or `null` for an unconnected optional input), so hooks
   can emit constant defaults when an optional input has no texture binding. The
   framework wraps the fragment with its common vertex shader, `Params` uniform
-  struct, texture declarations, and pipeline dispatch.
+  struct, texture declarations, and pipeline dispatch. Node shader pipelines are
+  created with explicit bind group and pipeline layouts owned by the framework
+  covering the uniform binding (`binding(0)`), the sampler (`binding(1)` when
+  inputs exist), and every declared input texture (`binding(2..N+1)`) in
+  definition order, including statically unused params and optional unconnected
+  inputs. Node shader pipelines must not rely on `layout: 'auto'`, because
+  WebGPU auto layouts omit bindings that the generated WGSL does not statically
+  reference. The shared layout helpers live in
+  `plugin/src/webgpu/shaderGen.ts` and are used by preview, node preview, sphere
+  map generation, and export.
 - **`source`** (optional): receives `{ nodeId, portId, params, workspace }`,
   where `workspace` is the framework workspace text-reader contract, and returns
   `{ path, channel? }` for a leaf workspace image source. The framework keeps

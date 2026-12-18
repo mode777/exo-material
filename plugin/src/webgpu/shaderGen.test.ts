@@ -1,14 +1,19 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { defaultParams, getNodeDefinition } from '../graph/catalog'
 import type { ParamValues } from '../graph/types'
 import { createNodeRegistry, registerNode, replaceNodeRegistry } from '../framework/nodeRegistry'
 import type { PreviewStep } from './graphPlan'
 import {
   PREVIEW_NODE_TYPES,
+  createNodeShaderPipelineLayout,
   generateNodeShader,
   generateSourceShader,
+  nodeShaderBindGroupLayoutEntries,
   packUniforms,
 } from './shaderGen'
+
+const globals = globalThis as unknown as Record<string, unknown>
+globals.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }
 
 function step(
   nodeType: string,
@@ -68,6 +73,51 @@ describe('shader generation', () => {
       { portId: 'a', textureKey: 'g:out' },
       { portId: 'b', textureKey: null },
     ])
+  })
+
+  it('builds explicit fragment-visible layout entries for uniform, sampler, and every declared input', () => {
+    expect(nodeShaderBindGroupLayoutEntries(0)).toEqual([
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+    ])
+    expect(nodeShaderBindGroupLayoutEntries(3)).toEqual([
+      { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+    ])
+
+    const unconnectedFactor = generateNodeShader(
+      step('mix', { dataType: 'color' }, { a: 'a:out', b: 'b:out', factor: null }),
+    )
+    expect(unconnectedFactor.code).not.toContain('textureSampleLevel(tex2')
+    expect(
+      nodeShaderBindGroupLayoutEntries(unconnectedFactor.inputs.length).map((entry) => entry.binding),
+    ).toEqual([0, 1, 2, 3, 4])
+
+    const split = generateNodeShader(step('channel-split', {}, { in: 'c:out' }, 'r'))
+    expect(
+      nodeShaderBindGroupLayoutEntries(split.inputs.length).map((entry) => entry.binding),
+    ).toEqual([0, 1, 2])
+  })
+
+  it('creates a pipeline layout from the shared bind group layout entries', () => {
+    const bindGroupLayout = { __kind: 'bindGroupLayout' }
+    const pipelineLayout = { __kind: 'pipelineLayout' }
+    const createBindGroupLayout = vi.fn(() => bindGroupLayout)
+    const createPipelineLayout = vi.fn(() => pipelineLayout)
+    const device = { createBindGroupLayout, createPipelineLayout } as unknown as GPUDevice
+
+    const layout = createNodeShaderPipelineLayout(device, 3)
+    expect(layout).toBe(pipelineLayout)
+    expect(createBindGroupLayout).toHaveBeenCalledWith({
+      label: 'node-shader-bind-group-layout',
+      entries: nodeShaderBindGroupLayoutEntries(3),
+    })
+    expect(createPipelineLayout).toHaveBeenCalledWith({
+      label: 'node-shader-pipeline-layout',
+      bindGroupLayouts: [bindGroupLayout],
+    })
   })
 
   it('packs generator parameters and shader helpers', () => {

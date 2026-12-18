@@ -13,6 +13,7 @@ import {
   type MaterialSourceCache,
 } from './materialStepSource'
 import {
+  createNodeShaderPipelineLayout,
   generateNodeShader,
   generateSourceShader,
   shaderPipelineCacheKey,
@@ -459,8 +460,9 @@ export class WebGpuPreviewRenderer {
     const created = (async () => {
       try {
         const module = this.device.createShaderModule({ code: shader.code })
+        const layout = createNodeShaderPipelineLayout(this.device, shader.inputs.length)
         return await this.device.createRenderPipelineAsync({
-          layout: 'auto',
+          layout,
           vertex: { module, entryPoint: 'vs' },
           fragment: {
             module,

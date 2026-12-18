@@ -1,6 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defaultParams, getNodeDefinition } from '../graph/catalog'
 import type { GraphConnection, GraphNode, MaterialProject, ParamValues } from '../graph/types'
+import {
+  createFakeBindGroup,
+  createFakeBindGroupLayout,
+  createFakePipeline,
+  createFakePipelineLayout,
+  createFakeShaderModule,
+  type FakeBindGroupLayout,
+  type FakeBindGroupLayoutEntry,
+  type FakePipeline,
+  type FakeRenderPipelineDescriptor,
+} from '../test/fakeWebGpuLayout'
 import { NodePreviewRenderer } from './nodePreviewRenderer'
 import type { PreviewWorkspaceReader } from './workspaceSources'
 
@@ -23,6 +34,7 @@ globals.GPUBufferUsage = {
   STORAGE: 128,
 }
 globals.GPUMapMode = { READ: 1, WRITE: 2 }
+globals.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }
 
 interface FakeGpuOptions {
   adapter?: 'ok' | 'null' | 'reject'
@@ -48,7 +60,7 @@ function createFakeGpu(options: FakeGpuOptions = {}) {
     getMappedRange: ReturnType<typeof vi.fn>
   }> = []
   const copyCalls: Array<{ source: unknown; destination: unknown; size: unknown }> = []
-  const pipelines: Array<{ getBindGroupLayout: ReturnType<typeof vi.fn> }> = []
+  const pipelines: FakePipeline[] = []
   const shaderModules: string[] = []
   const writeTexture = vi.fn()
   const writeBuffer = vi.fn()
@@ -60,9 +72,9 @@ function createFakeGpu(options: FakeGpuOptions = {}) {
     draw: vi.fn(),
     end: vi.fn(),
   }))
-  const createRenderPipelineAsync = vi.fn(async (descriptor: unknown) => {
+  const createRenderPipelineAsync = vi.fn(async (descriptor: FakeRenderPipelineDescriptor) => {
     if (options.pipelineReject) throw new Error('pipeline boom')
-    const pipeline = { getBindGroupLayout: vi.fn(() => ({})), descriptor }
+    const pipeline = createFakePipeline(descriptor)
     pipelines.push(pipeline)
     return pipeline
   })
@@ -111,10 +123,21 @@ function createFakeGpu(options: FakeGpuOptions = {}) {
     }),
     createShaderModule: vi.fn((descriptor: GPUShaderModuleDescriptor) => {
       shaderModules.push(descriptor.code)
-      return {}
+      return createFakeShaderModule(descriptor.code)
     }),
+    createBindGroupLayout: vi.fn(
+      (descriptor: { label?: string; entries: FakeBindGroupLayoutEntry[] }) =>
+        createFakeBindGroupLayout(descriptor),
+    ),
+    createPipelineLayout: vi.fn(
+      (descriptor: { label?: string; bindGroupLayouts: FakeBindGroupLayout[] }) =>
+        createFakePipelineLayout(descriptor),
+    ),
     createRenderPipelineAsync,
-    createBindGroup: vi.fn((descriptor: unknown) => descriptor),
+    createBindGroup: vi.fn(
+      (descriptor: { layout?: unknown; entries?: Array<{ binding: number }> }) =>
+        createFakeBindGroup(descriptor),
+    ),
     createCommandEncoder,
     queue: { writeTexture, writeBuffer, submit, copyExternalImageToTexture },
     destroy: vi.fn(),
@@ -439,6 +462,79 @@ describe('NodePreviewRenderer', () => {
     expect(fake.shaderModules.slice(modulesAfterFirst + 1)).toEqual([
       expect.stringContaining('let factor = textureSampleLevel(tex2, samp, uv, 0.0).r;'),
     ])
+    renderer.dispose()
+  })
+
+  it('renders a Color Mix with two Material Input Diffuse maps and unconnected or connected Factor using explicit layouts', async () => {
+    const fake = createFakeGpu()
+    const workspace = workspaceReader()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const mixGraph = (factorConnected: boolean) =>
+      project(
+        [
+          node('mat-a', 'material', { folder: '/rocks' }),
+          node('mat-b', 'material', { folder: '/sand' }),
+          node('factor-src', 'gradient', { angle: 0, scale: 1 }),
+          node('mix', 'mix', { dataType: 'color', blendType: 'multiply' }),
+        ],
+        [
+          connect('c1', 'mat-a', 'diffuse', 'mix', 'a'),
+          connect('c2', 'mat-b', 'diffuse', 'mix', 'b'),
+          ...(factorConnected ? [connect('c3', 'factor-src', 'out', 'mix', 'factor')] : []),
+        ],
+      )
+
+    const unconnected = await renderer.renderNodePreview(mixGraph(false), 'mix', workspace)
+    expect(unconnected.ok).toBe(true)
+    const connected = await renderer.renderNodePreview(mixGraph(true), 'mix', workspace)
+    expect(connected.ok).toBe(true)
+
+    const mixPipelines = fake.createRenderPipelineAsync.mock.calls
+      .map((call) => call[0] as FakeRenderPipelineDescriptor)
+      .filter((descriptor) =>
+        descriptor.fragment?.module?.code?.includes('mix(a, a * b, k)') ?? false,
+      )
+    expect(mixPipelines).toHaveLength(2)
+    for (const descriptor of mixPipelines) {
+      expect(descriptor.layout).not.toBe('auto')
+      expect(descriptor.layout).toEqual(expect.objectContaining({ __kind: 'pipelineLayout' }))
+    }
+    renderer.dispose()
+  })
+
+  it('renders Channel Split and Channel Merge previews with unused params using explicit layouts', async () => {
+    const fake = createFakeGpu()
+    const renderer = new NodePreviewRenderer({ gpu: fake.gpu })
+    const graph = project(
+      [
+        node('grad', 'gradient'),
+        node('ramp', 'color-ramp'),
+        node('split', 'channel-split'),
+        node('merge', 'channel-merge'),
+      ],
+      [
+        connect('c1', 'grad', 'out', 'ramp', 'in'),
+        connect('c2', 'ramp', 'out', 'split', 'in'),
+        connect('c3', 'split', 'r', 'merge', 'r'),
+        connect('c4', 'split', 'g', 'merge', 'g'),
+        connect('c5', 'split', 'b', 'merge', 'b'),
+        connect('c6', 'split', 'a', 'merge', 'a'),
+      ],
+    )
+
+    await expect(renderer.renderNodePreview(graph, 'split')).resolves.toMatchObject({ ok: true })
+    await expect(renderer.renderNodePreview(graph, 'merge')).resolves.toMatchObject({ ok: true })
+
+    const nodePipelines = fake.createRenderPipelineAsync.mock.calls
+      .map((call) => call[0] as FakeRenderPipelineDescriptor)
+      .filter((descriptor) =>
+        descriptor.fragment?.module?.code?.includes('struct Params') ?? false,
+      )
+    expect(nodePipelines.length).toBeGreaterThanOrEqual(3)
+    for (const descriptor of nodePipelines) {
+      expect(descriptor.layout).not.toBe('auto')
+      expect(descriptor.layout).toEqual(expect.objectContaining({ __kind: 'pipelineLayout' }))
+    }
     renderer.dispose()
   })
 

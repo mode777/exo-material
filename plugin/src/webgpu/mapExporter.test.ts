@@ -1,12 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAP_RGBA, PBR_MAPS, defaultParams, getNodeDefinition } from '../graph/catalog'
 import type { GraphConnection, GraphNode, MaterialProject, ParamValues } from '../graph/types'
+import {
+  createFakeBindGroup,
+  createFakeBindGroupLayout,
+  createFakePipeline,
+  createFakePipelineLayout,
+  createFakeShaderModule,
+  type FakeBindGroupLayout,
+  type FakeBindGroupLayoutEntry,
+  type FakeRenderPipelineDescriptor,
+} from '../test/fakeWebGpuLayout'
 import { buildPreviewPlan } from './graphPlan'
 import {
   WebGpuExportRenderer,
   createDefaultMapPixels,
   packAlignedRows,
 } from './mapExporter'
+
+const globals = globalThis as unknown as Record<string, unknown>
+globals.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -59,12 +72,23 @@ function fakeExportGpu() {
     }),
     createShaderModule: vi.fn((descriptor: { code: string }) => {
       shaderModules.push(descriptor.code)
-      return {}
+      return createFakeShaderModule(descriptor.code)
     }),
-    createRenderPipelineAsync: vi.fn(async () => ({
-      getBindGroupLayout: vi.fn(() => ({})),
-    })),
-    createBindGroup: vi.fn(() => ({})),
+    createBindGroupLayout: vi.fn(
+      (descriptor: { label?: string; entries: FakeBindGroupLayoutEntry[] }) =>
+        createFakeBindGroupLayout(descriptor),
+    ),
+    createPipelineLayout: vi.fn(
+      (descriptor: { label?: string; bindGroupLayouts: FakeBindGroupLayout[] }) =>
+        createFakePipelineLayout(descriptor),
+    ),
+    createRenderPipelineAsync: vi.fn(async (descriptor: FakeRenderPipelineDescriptor) =>
+      createFakePipeline(descriptor),
+    ),
+    createBindGroup: vi.fn(
+      (descriptor: { layout?: unknown; entries?: Array<{ binding: number }> }) =>
+        createFakeBindGroup(descriptor),
+    ),
     createCommandEncoder: vi.fn(() => ({
       beginRenderPass: vi.fn(() => ({
         setPipeline: vi.fn(),
@@ -79,6 +103,7 @@ function fakeExportGpu() {
       writeTexture: vi.fn(),
       writeBuffer: vi.fn(),
       submit: vi.fn(),
+      copyExternalImageToTexture: vi.fn(),
     },
     destroy: vi.fn(),
   }
@@ -308,6 +333,77 @@ describe('WebGpuExportRenderer', () => {
     expect(fake.shaderModules.slice(modulesAfterFirst + 1)).toEqual([
       expect.stringContaining('let factor = textureSampleLevel(tex2, samp, uv, 0.0).r;'),
     ])
+    renderer.dispose()
+  })
+
+  it('exports Base Color pixels for a Color Mix with two Material Input Diffuse maps and either Factor state using explicit layouts', async () => {
+    vi.stubGlobal('GPUTextureUsage', {
+      COPY_SRC: 1,
+      COPY_DST: 2,
+      TEXTURE_BINDING: 4,
+      RENDER_ATTACHMENT: 16,
+    })
+    vi.stubGlobal('GPUBufferUsage', {
+      MAP_READ: 1,
+      COPY_DST: 8,
+      UNIFORM: 64,
+    })
+    vi.stubGlobal('GPUMapMode', { READ: 1, WRITE: 2 })
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: 2, height: 2, close: vi.fn() })),
+    )
+
+    const fake = fakeExportGpu()
+    const renderer = await WebGpuExportRenderer.create({ gpu: fake.gpu })
+    const workspace = {
+      readText: vi.fn(async (path: string) => ({
+        path,
+        version: 'v1',
+        text: JSON.stringify({
+          selection: { maps: [{ key: 'Diffuse', file: 'diffuse.png' }] },
+        }),
+      })),
+      readBinary: vi.fn(async (path: string) => ({
+        path,
+        version: 'v1',
+        bytes: new ArrayBuffer(4),
+      })),
+    }
+    const mixGraph = (factorConnected: boolean) =>
+      project(
+        [
+          node('mat-a', 'material', { folder: '/rocks' }),
+          node('mat-b', 'material', { folder: '/sand' }),
+          node('factor-src', 'gradient', { angle: 0, scale: 1 }),
+          node('mix', 'mix', { dataType: 'color', blendType: 'multiply' }),
+          node('out', 'material-output'),
+        ],
+        [
+          connect('c1', 'mat-a', 'diffuse', 'mix', 'a'),
+          connect('c2', 'mat-b', 'diffuse', 'mix', 'b'),
+          ...(factorConnected ? [connect('c3', 'factor-src', 'out', 'mix', 'factor')] : []),
+          connect('c4', 'mix', 'out', 'out', 'baseColor'),
+        ],
+      )
+
+    const unconnected = await renderer.renderMapPixels(mixGraph(false), 'baseColor', 2, workspace)
+    expect(unconnected.ok).toBe(true)
+    if (unconnected.ok) expect([...unconnected.pixels.slice(0, 4)]).toEqual([77, 77, 77, 77])
+    const connected = await renderer.renderMapPixels(mixGraph(true), 'baseColor', 2, workspace)
+    expect(connected.ok).toBe(true)
+    if (connected.ok) expect([...connected.pixels.slice(0, 4)]).toEqual([77, 77, 77, 77])
+
+    const mixPipelines = fake.device.createRenderPipelineAsync.mock.calls
+      .map((call: unknown[]) => call[0] as FakeRenderPipelineDescriptor)
+      .filter((descriptor) =>
+        descriptor.fragment?.module?.code?.includes('mix(a, a * b, k)') ?? false,
+      )
+    expect(mixPipelines).toHaveLength(2)
+    for (const descriptor of mixPipelines) {
+      expect(descriptor.layout).not.toBe('auto')
+      expect(descriptor.layout).toEqual(expect.objectContaining({ __kind: 'pipelineLayout' }))
+    }
     renderer.dispose()
   })
 })
