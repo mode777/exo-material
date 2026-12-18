@@ -27,6 +27,46 @@ export function shaderPipelineCacheKey(
   return `${step.nodeType}:${step.portId}:${shader.inputs.length}:${shader.code}`
 }
 
+export function nodeShaderBindGroupLayoutEntries(
+  inputCount: number,
+): GPUBindGroupLayoutEntry[] {
+  const entries: GPUBindGroupLayoutEntry[] = [
+    {
+      binding: 0,
+      visibility: GPUShaderStage.FRAGMENT,
+      buffer: { type: 'uniform' },
+    },
+  ]
+  if (inputCount <= 0) return entries
+  entries.push({
+    binding: 1,
+    visibility: GPUShaderStage.FRAGMENT,
+    sampler: { type: 'filtering' },
+  })
+  for (let index = 0; index < inputCount; index += 1) {
+    entries.push({
+      binding: index + 2,
+      visibility: GPUShaderStage.FRAGMENT,
+      texture: { sampleType: 'float' },
+    })
+  }
+  return entries
+}
+
+export function createNodeShaderPipelineLayout(
+  device: GPUDevice,
+  inputCount: number,
+): GPUPipelineLayout {
+  const bindGroupLayout = device.createBindGroupLayout({
+    label: 'node-shader-bind-group-layout',
+    entries: nodeShaderBindGroupLayoutEntries(inputCount),
+  })
+  return device.createPipelineLayout({
+    label: 'node-shader-pipeline-layout',
+    bindGroupLayouts: [bindGroupLayout],
+  })
+}
+
 const VERTEX_SHADER = `struct VertexOutput {
   @builtin(position) position: vec4<f32>,
   @location(0) uv: vec2<f32>,

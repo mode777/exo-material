@@ -1,5 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MaterialProject } from '../graph/types'
+import {
+  createFakeBindGroup,
+  createFakeBindGroupLayout,
+  createFakePipeline,
+  createFakePipelineLayout,
+  createFakeShaderModule,
+  type FakeBindGroupLayout,
+  type FakeBindGroupLayoutEntry,
+  type FakeRenderPipelineDescriptor,
+} from '../test/fakeWebGpuLayout'
 import { SphereMapRenderer, SPHERE_PREVIEW_MAP_SIZE } from './sphereMapRenderer'
 
 const globals = globalThis as unknown as Record<string, unknown>
@@ -21,6 +31,11 @@ globals.GPUBufferUsage = {
   STORAGE: 128,
 }
 globals.GPUMapMode = { READ: 1, WRITE: 2 }
+globals.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 }
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 function makeProject(resolution: '1k' | '2k' | '4k' = '2k'): MaterialProject {
   return {
@@ -66,8 +81,8 @@ function fakeSphereEnv(options: { maxTextureDimension2D?: number; pixelPattern?:
     writeTexture: vi.fn(),
     writeBuffer: vi.fn(),
     submit: vi.fn(),
+    copyExternalImageToTexture: vi.fn(),
   }
-  const pipeline = { getBindGroupLayout: vi.fn(() => ({})) }
   const shaderModules: string[] = []
   const pass = {
     setPipeline: vi.fn(),
@@ -114,10 +129,23 @@ function fakeSphereEnv(options: { maxTextureDimension2D?: number; pixelPattern?:
     }),
     createShaderModule: vi.fn((descriptor: { code: string }) => {
       shaderModules.push(descriptor.code)
-      return {}
+      return createFakeShaderModule(descriptor.code)
     }),
-    createRenderPipelineAsync: vi.fn(async () => pipeline),
-    createBindGroup: vi.fn(() => ({})),
+    createBindGroupLayout: vi.fn(
+      (descriptor: { label?: string; entries: FakeBindGroupLayoutEntry[] }) =>
+        createFakeBindGroupLayout(descriptor),
+    ),
+    createPipelineLayout: vi.fn(
+      (descriptor: { label?: string; bindGroupLayouts: FakeBindGroupLayout[] }) =>
+        createFakePipelineLayout(descriptor),
+    ),
+    createRenderPipelineAsync: vi.fn(async (descriptor: FakeRenderPipelineDescriptor) =>
+      createFakePipeline(descriptor),
+    ),
+    createBindGroup: vi.fn(
+      (descriptor: { layout?: unknown; entries?: Array<{ binding: number }> }) =>
+        createFakeBindGroup(descriptor),
+    ),
     createCommandEncoder: vi.fn(() => encoder),
     destroy: vi.fn(),
   }
@@ -322,6 +350,86 @@ describe('SphereMapRenderer WebGPU map generation', () => {
     expect(env.shaderModules.slice(modulesAfterFirst + 1)).toEqual([
       expect.stringContaining('let factor = textureSampleLevel(tex2, samp, uv, 0.0).r;'),
     ])
+    renderer.dispose()
+  })
+
+  it('generates Base Color sphere maps for a Color Mix with two Material Input Diffuse maps and either Factor state using explicit layouts', async () => {
+    vi.stubGlobal(
+      'createImageBitmap',
+      vi.fn(async () => ({ width: 2, height: 2, close: vi.fn() })),
+    )
+    const env = fakeSphereEnv({ maxTextureDimension2D: 4096 })
+    const renderer = await SphereMapRenderer.create({ gpu: env.gpu })
+    const workspace = {
+      readText: vi.fn(async (path: string) => ({
+        path,
+        version: 'v1',
+        text: JSON.stringify({
+          selection: { maps: [{ key: 'Diffuse', file: 'diffuse.png' }] },
+        }),
+      })),
+      readBinary: vi.fn(async (path: string) => ({
+        path,
+        version: 'v1',
+        bytes: new ArrayBuffer(4),
+      })),
+    }
+    const mixProject = (factorConnected: boolean): MaterialProject => ({
+      schemaVersion: 1,
+      nodes: [
+        { id: 'mat-a', type: 'material', x: 0, y: 0, params: { folder: '/rocks' } },
+        { id: 'mat-b', type: 'material', x: 0, y: 100, params: { folder: '/sand' } },
+        { id: 'factor-src', type: 'gradient', x: 0, y: 200, params: { angle: 0, scale: 1 } },
+        {
+          id: 'mix',
+          type: 'mix',
+          x: 200,
+          y: 0,
+          params: {
+            dataType: 'color',
+            blendType: 'multiply',
+            clampFactor: 'on',
+            clampResult: 'off',
+          },
+        },
+        { id: 'out', type: 'material-output', x: 400, y: 0, params: {} },
+      ],
+      connections: [
+        { id: 'c1', from: { nodeId: 'mat-a', portId: 'diffuse' }, to: { nodeId: 'mix', portId: 'a' } },
+        { id: 'c2', from: { nodeId: 'mat-b', portId: 'diffuse' }, to: { nodeId: 'mix', portId: 'b' } },
+        ...(factorConnected
+          ? [
+              {
+                id: 'c3',
+                from: { nodeId: 'factor-src', portId: 'out' },
+                to: { nodeId: 'mix', portId: 'factor' },
+              },
+            ]
+          : []),
+        {
+          id: 'c4',
+          from: { nodeId: 'mix', portId: 'out' },
+          to: { nodeId: 'out', portId: 'baseColor' },
+        },
+      ],
+      exportSettings: { resolution: '1k', format: 'jpg', jpgQuality: 0.9 },
+    })
+
+    const unconnected = await renderer.renderSphereMaps(mixProject(false), workspace)
+    expect(unconnected.ok).toBe(true)
+    const connected = await renderer.renderSphereMaps(mixProject(true), workspace)
+    expect(connected.ok).toBe(true)
+
+    const mixPipelines = env.device.createRenderPipelineAsync.mock.calls
+      .map((call: unknown[]) => call[0] as FakeRenderPipelineDescriptor)
+      .filter((descriptor) =>
+        descriptor.fragment?.module?.code?.includes('mix(a, a * b, k)') ?? false,
+      )
+    expect(mixPipelines).toHaveLength(2)
+    for (const descriptor of mixPipelines) {
+      expect(descriptor.layout).not.toBe('auto')
+      expect(descriptor.layout).toEqual(expect.objectContaining({ __kind: 'pipelineLayout' }))
+    }
     renderer.dispose()
   })
 
