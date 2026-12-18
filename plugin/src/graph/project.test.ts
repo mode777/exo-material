@@ -214,6 +214,143 @@ describe('project mutations', () => {
     expect(cycle).toEqual({ ok: false, error: 'Connection would create a cycle.' })
   })
 
+  it('replaces an existing connection into an occupied input and leaves unrelated connections untouched', () => {
+    const base = removeNode(createEmptyProject(), 'node-1')
+    const graph = addNode(addNode(addNode(base, 'material'), 'material'), 'material-output')
+    const first = addConnection(
+      graph,
+      { nodeId: 'node-1', portId: 'diffuse' },
+      { nodeId: 'node-3', portId: 'baseColor' },
+    )
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    const withRoughness = addConnection(
+      first.project,
+      { nodeId: 'node-1', portId: 'roughness' },
+      { nodeId: 'node-3', portId: 'roughness' },
+    )
+    expect(withRoughness.ok).toBe(true)
+    if (!withRoughness.ok) return
+
+    const replaced = addConnection(
+      withRoughness.project,
+      { nodeId: 'node-2', portId: 'diffuse' },
+      { nodeId: 'node-3', portId: 'baseColor' },
+    )
+    expect(replaced.ok).toBe(true)
+    if (!replaced.ok) return
+    expect(replaced.project.connections).toHaveLength(2)
+    const baseColor = replaced.project.connections.filter(
+      (connection) =>
+        connection.to.nodeId === 'node-3' && connection.to.portId === 'baseColor',
+    )
+    expect(baseColor).toHaveLength(1)
+    expect(baseColor[0]).toMatchObject({
+      from: { nodeId: 'node-2', portId: 'diffuse' },
+      to: { nodeId: 'node-3', portId: 'baseColor' },
+    })
+    expect(replaced.connection).toEqual(baseColor[0])
+    expect(
+      replaced.project.connections.some(
+        (connection) =>
+          connection.from.nodeId === 'node-1' &&
+          connection.from.portId === 'roughness' &&
+          connection.to.nodeId === 'node-3' &&
+          connection.to.portId === 'roughness',
+      ),
+    ).toBe(true)
+  })
+
+  it('removes all existing connections to an occupied input in an invalid project', () => {
+    const source = validProject()
+    const invalid: MaterialProject = {
+      ...source,
+      nodes: [
+        ...source.nodes,
+        {
+          id: 'mat2',
+          type: 'material',
+          x: 10,
+          y: 120,
+          params: { ...defaultParams(getNodeDefinition('material')!), folder: '/rocks2' },
+        },
+        {
+          id: 'mat3',
+          type: 'material',
+          x: 10,
+          y: 220,
+          params: { ...defaultParams(getNodeDefinition('material')!), folder: '/rocks3' },
+        },
+      ],
+      connections: [
+        {
+          id: 'connection-1',
+          from: { nodeId: 'mat', portId: 'diffuse' },
+          to: { nodeId: 'out', portId: 'baseColor' },
+        },
+        {
+          id: 'connection-2',
+          from: { nodeId: 'mat2', portId: 'diffuse' },
+          to: { nodeId: 'out', portId: 'baseColor' },
+        },
+      ],
+    }
+    const result = addConnection(
+      invalid,
+      { nodeId: 'mat3', portId: 'diffuse' },
+      { nodeId: 'out', portId: 'baseColor' },
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.project.connections).toHaveLength(1)
+    expect(result.project.connections[0]).toMatchObject({
+      from: { nodeId: 'mat3', portId: 'diffuse' },
+      to: { nodeId: 'out', portId: 'baseColor' },
+    })
+    expect(invalid.connections).toHaveLength(2)
+  })
+
+  it('rejects invalid replacement attempts without mutating the project', () => {
+    const graph = validProject()
+    const snapshot = JSON.parse(JSON.stringify(graph)) as MaterialProject
+
+    const wrongKind = addConnection(
+      graph,
+      { nodeId: 'mat', portId: 'roughness' },
+      { nodeId: 'out', portId: 'baseColor' },
+    )
+    expect(wrongKind.ok).toBe(false)
+    if (!wrongKind.ok) expect(wrongKind.error).toMatch(/Cannot connect gray output/)
+    expect(graph).toEqual(snapshot)
+
+    const duplicate = addConnection(
+      graph,
+      { nodeId: 'mat', portId: 'diffuse' },
+      { nodeId: 'out', portId: 'baseColor' },
+    )
+    expect(duplicate).toEqual({ ok: false, error: 'Connection already exists.' })
+    expect(graph).toEqual(snapshot)
+
+    const cycleBase = removeNode(createEmptyProject(), 'node-1')
+    const cycleGraph = addNode(addNode(cycleBase, 'blur'), 'blur')
+    const first = addConnection(
+      cycleGraph,
+      { nodeId: 'node-1', portId: 'out' },
+      { nodeId: 'node-2', portId: 'in' },
+    )
+    expect(first.ok).toBe(true)
+    if (!first.ok) return
+    const cycleSnapshot = JSON.parse(JSON.stringify(first.project)) as MaterialProject
+    const cycle = addConnection(
+      first.project,
+      { nodeId: 'node-2', portId: 'out' },
+      { nodeId: 'node-1', portId: 'in' },
+    )
+    expect(cycle).toEqual({ ok: false, error: 'Connection would create a cycle.' })
+    expect(first.project).toEqual(cycleSnapshot)
+    expect(first.project.connections).toHaveLength(1)
+  })
+
   it('updates export settings and clamps JPG quality', () => {
     const source = createEmptyProject()
     expect(updateExportSettings(source, { resolution: '4k', format: 'png' }).exportSettings).toEqual({

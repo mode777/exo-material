@@ -1425,6 +1425,126 @@ describe('MaterialEditorApp drag-to-connect and wire editing', () => {
     expect(session.getState().dirty).toBe(false)
     expect(projectFromSession(session).connections).toHaveLength(1)
   })
+
+  it('replaces an occupied input connection through click-to-connect and marks the project dirty', async () => {
+    const project = makeProject()
+    project.nodes.push({
+      id: 'mat2',
+      type: 'material',
+      x: 10,
+      y: 220,
+      params: { folder: '/rocks2' },
+    })
+    const { session } = await renderEditor(project)
+
+    fireEvent.click(portButton('mat2 output diffuse'))
+    fireEvent.click(portButton('out input baseColor'))
+
+    const connections = projectFromSession(session).connections
+    expect(connections).toHaveLength(1)
+    expect(connections[0]).toMatchObject({
+      from: { nodeId: 'mat2', portId: 'diffuse' },
+      to: { nodeId: 'out', portId: 'baseColor' },
+    })
+    expect(session.getState().dirty).toBe(true)
+  })
+
+  it('replaces an occupied input connection by dragging output-to-input and keeps occupied inputs valid', async () => {
+    const project = makeTwoConnectionProject()
+    project.nodes.push({
+      id: 'mat2',
+      type: 'material',
+      x: 10,
+      y: 220,
+      params: { folder: '/rocks2' },
+    })
+    const { session } = await renderEditor(project)
+    const source = portButton('mat2 output diffuse')
+    const target = portButton('out input baseColor')
+
+    fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
+    expect(target.dataset.dropState).toBe('valid')
+    expect(target.className).toContain('drop-valid')
+    fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
+
+    const connections = projectFromSession(session).connections
+    expect(connections).toHaveLength(2)
+    const baseColor = connections.filter(
+      (connection) =>
+        connection.to.nodeId === 'out' && connection.to.portId === 'baseColor',
+    )
+    expect(baseColor).toHaveLength(1)
+    expect(baseColor[0]).toMatchObject({
+      from: { nodeId: 'mat2', portId: 'diffuse' },
+      to: { nodeId: 'out', portId: 'baseColor' },
+    })
+    expect(
+      connections.some(
+        (connection) =>
+          connection.from.nodeId === 'mat' &&
+          connection.from.portId === 'roughness' &&
+          connection.to.portId === 'roughness',
+      ),
+    ).toBe(true)
+    expect(session.getState().dirty).toBe(true)
+  })
+
+  it('replaces an occupied input connection by dragging input-to-output and marks the project dirty', async () => {
+    const project = makeTwoConnectionProject()
+    project.nodes.push({
+      id: 'mat2',
+      type: 'material',
+      x: 10,
+      y: 220,
+      params: { folder: '/rocks2' },
+    })
+    const { session } = await renderEditor(project)
+    const input = portButton('out input baseColor')
+    const output = portButton('mat2 output diffuse')
+
+    fireEvent.mouseDown(input, { button: 0, clientX: 300, clientY: 120 })
+    fireEvent.mouseMove(output, { clientX: 100, clientY: 100 })
+    expect(output.dataset.dropState).toBe('valid')
+    fireEvent.mouseUp(output, { clientX: 100, clientY: 100 })
+
+    const connections = projectFromSession(session).connections
+    expect(connections).toHaveLength(2)
+    const baseColor = connections.filter(
+      (connection) =>
+        connection.to.nodeId === 'out' && connection.to.portId === 'baseColor',
+    )
+    expect(baseColor).toHaveLength(1)
+    expect(baseColor[0]).toMatchObject({
+      from: { nodeId: 'mat2', portId: 'diffuse' },
+      to: { nodeId: 'out', portId: 'baseColor' },
+    })
+    expect(session.getState().dirty).toBe(true)
+  })
+
+  it('rejects invalid replacement attempts without changing content or dirty state', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState().content
+
+    const target = portButton('out input baseColor')
+
+    fireEvent.click(portButton('mat output diffuse'))
+    fireEvent.click(target)
+    expect(screen.getByRole('alert').textContent).toMatch(/already exists/)
+    expect(session.getState().content).toBe(before)
+    expect(session.getState().dirty).toBe(false)
+    expect(projectFromSession(session).connections).toHaveLength(1)
+
+    const source = portButton('mat output roughness')
+    fireEvent.mouseDown(source, { button: 0, clientX: 100, clientY: 100 })
+    fireEvent.mouseMove(target, { clientX: 300, clientY: 120 })
+    expect(target.dataset.dropState).toBe('forbidden')
+    fireEvent.mouseUp(target, { clientX: 300, clientY: 120 })
+    expect(screen.getByRole('alert').textContent).toMatch(/Cannot connect gray output/)
+    expect(session.getState().content).toBe(before)
+    expect(session.getState().dirty).toBe(false)
+    expect(projectFromSession(session).connections).toHaveLength(1)
+  })
 })
 
 describe('MaterialEditorApp canvas viewport', () => {
@@ -1593,6 +1713,94 @@ describe('MaterialEditorApp canvas viewport', () => {
     expect(readViewport()).toEqual({ x: 60, y: 40, zoom: 1 })
     expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 10, y: 20 })
     expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it.each(['edit', 'pan', 'zoom'] as const)(
+    'pans with the right mouse button from the canvas background for the %s tool',
+    async (tool) => {
+      cleanup()
+      const { session } = await renderEditor(makeProject())
+      const before = session.getState()
+      if (tool === 'pan') {
+        fireEvent.click(screen.getByRole('button', { name: 'Pan tool' }))
+      } else if (tool === 'zoom') {
+        fireEvent.click(screen.getByRole('button', { name: 'Zoom tool' }))
+      }
+      const canvas = document.querySelector('.graph-canvas') as HTMLElement
+
+      dragMouse(canvas, { x: 100, y: 100 }, { x: 150, y: 125 }, 2)
+
+      expect(readViewport()).toEqual({ x: 50, y: 25, zoom: 1 })
+      expect(session.getState().content).toBe(before.content)
+      expect(session.getState().dirty).toBe(false)
+    },
+  )
+
+  it('pans with a right-button drag over a node header without selecting or moving it', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+
+    dragMouse(header, { x: 100, y: 100 }, { x: 140, y: 110 }, 2)
+
+    expect(readViewport()).toEqual({ x: 40, y: 10, zoom: 1 })
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 10, y: 20 })
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('pans with a right-button drag over a port without starting a connection or selecting', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const port = portButton('mat output diffuse')
+
+    dragMouse(port, { x: 100, y: 100 }, { x: 150, y: 120 }, 2)
+
+    expect(readViewport()).toEqual({ x: 50, y: 20, zoom: 1 })
+    expect(screen.queryByText(/Connecting from/)).toBeNull()
+    expect(pendingWire()).toBeNull()
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('pans with a right-button drag over a wire without selecting or moving the node', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const wire = hitFor('connection-1')
+
+    dragMouse(wire, { x: 100, y: 100 }, { x: 130, y: 145 }, 2)
+
+    expect(readViewport()).toEqual({ x: 30, y: 45, zoom: 1 })
+    expect(wireFor('connection-1').getAttribute('data-selected')).toBeNull()
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(projectFromSession(session).nodes[0]).toMatchObject({ x: 10, y: 20 })
+    expect(session.getState().content).toBe(before.content)
+    expect(session.getState().dirty).toBe(false)
+  })
+
+  it('prevents the canvas context menu and treats a right-click without dragging as a no-op', async () => {
+    const { session } = await renderEditor(makeProject())
+    const before = session.getState()
+    const canvas = document.querySelector('.graph-canvas') as HTMLElement
+    const card = document.querySelector('[data-node-id="mat"]') as HTMLElement
+    const header = within(card).getByTitle('Drag to move node')
+
+    const contextMenu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    act(() => {
+      canvas.dispatchEvent(contextMenu)
+    })
+    expect(contextMenu.defaultPrevented).toBe(true)
+
+    fireEvent.mouseDown(header, { button: 2, clientX: 100, clientY: 100 })
+    fireEvent.mouseUp(window, { button: 2, clientX: 100, clientY: 100 })
+
+    expect(readViewport()).toEqual({ x: 0, y: 0, zoom: 1 })
+    expect(document.querySelector('.node-card.selected')).toBeNull()
+    expect(session.getState().content).toBe(before.content)
     expect(session.getState().dirty).toBe(false)
   })
 

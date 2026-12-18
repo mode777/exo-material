@@ -863,8 +863,12 @@ export function GraphEditor({
   const handleCanvasMouseDownCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
     const isPrimary = event.button === 0
     const isMiddle = event.button === 1
+    const isRight = event.button === 2
     const isPanGesture =
-      (tool === 'pan' && isPrimary) || isMiddle || (isPrimary && spaceHeldRef.current)
+      (tool === 'pan' && isPrimary) ||
+      isMiddle ||
+      isRight ||
+      (isPrimary && spaceHeldRef.current)
 
     if (isPanGesture) {
       event.preventDefault()
@@ -1042,6 +1046,7 @@ export function GraphEditor({
         data-connection-drag={portDrag ? 'active' : undefined}
         onMouseDownCapture={handleCanvasMouseDownCapture}
         onClickCapture={handleCanvasClickCapture}
+        onContextMenu={(event) => event.preventDefault()}
         onMouseDown={(event) => {
           if (event.target === event.currentTarget) {
             onSelectNode(null)

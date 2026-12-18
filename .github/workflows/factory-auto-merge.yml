@@ -11,6 +11,7 @@ on:
         type: string
 
 permissions:
+  actions: write
   contents: write
   issues: write
   pull-requests: write
@@ -147,4 +148,16 @@ jobs:
           issue_state=$(gh issue view "$issue" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
           if [ "$issue_state" = "OPEN" ]; then
             gh issue close "$issue" --repo "$GITHUB_REPOSITORY" --reason completed
+          fi
+
+          # Events produced by GITHUB_TOKEN merges do not trigger new push workflows.
+          if [ -f ".github/workflows/deploy.yml" ]; then
+            if ! gh workflow run deploy.yml --repo "$GITHUB_REPOSITORY" --ref main; then
+              echo "Warning: merged PR #$pr but could not dispatch deploy.yml." >&2
+            fi
+          fi
+          if [ -f ".github/workflows/factory-sync-conflicts.yml" ]; then
+            if ! gh workflow run factory-sync-conflicts.yml --repo "$GITHUB_REPOSITORY" --ref main; then
+              echo "Warning: merged PR #$pr but could not dispatch factory-sync-conflicts.yml." >&2
+            fi
           fi

@@ -117,6 +117,10 @@ If a graph or Material Input source is incomplete or invalid, then the material 
 - **WHEN** a Material Input source has missing or unreadable metadata or map files and the user starts an export
 - **THEN** the material editor reports an actionable error and blocks export
 
+#### Scenario: Multiple connections into one input still validate
+- **WHEN** a loaded project file contains multiple connections into the same input
+- **THEN** validation continues to report the `multiple-input-connections` error for that invalid loaded project; the error is retained for loaded-file detection and is not removed by single-connection replacement behavior
+
 ### Requirement: Show 2D map previews
 
 While editing a material, the material editor SHALL render the selected map connected to the Material Output node in a 2D preview in the right side panel, offering only connected map ports in PBR map order.
@@ -598,7 +602,7 @@ The material editor SHALL render the node graph inside a bounded canvas viewport
 
 ### Requirement: Pan the node canvas
 
-The material editor SHALL let users pan the node canvas by dragging with the Pan tool, dragging with the middle mouse button, or holding Space and dragging with the primary mouse button, and SHALL move node cards and wires together.
+The material editor SHALL let users pan the node canvas by dragging with the Pan tool, dragging with the middle mouse button, dragging with the right mouse button regardless of the active tool, or holding Space and dragging with the primary mouse button, and SHALL move node cards and wires together. The native browser context menu SHALL be suppressed on the graph canvas.
 
 #### Scenario: Pan with the Pan tool
 
@@ -609,6 +613,16 @@ The material editor SHALL let users pan the node canvas by dragging with the Pan
 
 - **WHEN** the user presses the middle mouse button on the canvas and drags while any tool is active
 - **THEN** the node canvas pans without requiring the Pan tool and without changing node coordinates in the project
+
+#### Scenario: Pan with the right mouse button
+
+- **WHEN** the user drags with the right mouse button on the graph canvas while any tool is active
+- **THEN** the node cards and wires move together and the project content, node coordinates, serialization output, and dirty state remain unchanged
+
+#### Scenario: Suppress the native context menu on the canvas
+
+- **WHEN** the user right-clicks the graph canvas
+- **THEN** the browser context menu is prevented on the canvas, no custom menu opens, and a right-click without dragging does not modify the project or dirty state
 
 #### Scenario: Pan with Space held
 
@@ -682,10 +696,10 @@ The pan and zoom transform SHALL be ephemeral UI state that does not alter the p
 - **WHEN** the Pan tool is not active and the user selects a node, activates a port, edits a node parameter, or activates Pick material at any pan or zoom level
 - **THEN** those existing graph interactions continue to work and are positioned accurately on the transformed canvas
 
-#### Scenario: Middle-button and Space gestures do not trigger node edits
+#### Scenario: Middle-button, right-button, and Space gestures do not trigger node edits
 
-- **WHEN** the user starts a pan with the middle mouse button or Space plus primary drag over a node
-- **THEN** the canvas pans without selecting the node, moving node coordinates, or starting a connection
+- **WHEN** the user starts a pan with the middle mouse button, a right-button drag, or Space plus primary drag over a node card/header, a wire, or a port
+- **THEN** the canvas pans without selecting the node or wire, moving node coordinates, or starting a connection/pending wire
 
 ### Requirement: Connect ports by dragging
 
@@ -700,6 +714,11 @@ The material editor SHALL let users create a connection by dragging from a port 
 
 - **WHEN** the user presses a mouse button on an input port, drags to a compatible output port on another node, and releases
 - **THEN** a connection is added with the target output as its source and the dragged input as its destination, the project is marked dirty through the normal graph edit path, and the pending wire disappears
+
+#### Scenario: Drag replaces an existing connection on the target input
+
+- **WHEN** the user drags from an output to a compatible input that already has a connection, or from an input that already has a connection to a compatible output, and the new connection is otherwise valid
+- **THEN** the existing connection(s) into the target input are removed, only that input's connection(s) are replaced, the input ends up with the new connection, and the project is marked dirty through the normal graph edit path
 
 #### Scenario: Releasing on empty canvas cancels the drag
 
@@ -728,6 +747,11 @@ While the user drags from a port, the material editor SHALL display a pending wi
 ### Requirement: Indicate incompatible drop targets
 
 While a port drag is active, the material editor SHALL evaluate the hovered opposite-direction port with the existing connection validation and SHALL show a forbidden state with a visible blocked icon and a not-allowed cursor when the port cannot accept the connection.
+
+#### Scenario: Occupied input remains a valid drop target
+
+- **WHEN** the user drags a valid new connection from an output to an input that already has a connection, or from an occupied input to an output that forms a valid replacement
+- **THEN** the occupied input or port is shown as a valid drop target rather than forbidden, and the existing connection is replaced on drop; exact duplicates, kind mismatches, cycles, and same-direction ports remain forbidden
 
 #### Scenario: Incompatible port kind shows forbidden state
 
@@ -805,6 +829,16 @@ The material editor SHALL keep the existing click-to-connect port workflow and t
 
 - **WHEN** the user clicks an output port and then a compatible input port, as before
 - **THEN** the connection is created using the existing click-to-connect workflow and validation messages
+
+#### Scenario: Click-to-connect replaces an existing connection
+
+- **WHEN** the user clicks an output port and then a compatible input port that already has a connection, and the new connection is otherwise valid
+- **THEN** the target input's existing connection is replaced by the new connection and the project is marked dirty through the normal graph edit path
+
+#### Scenario: Invalid click-to-connect leaves the graph unchanged
+
+- **WHEN** the user clicks an output port and then an input port that would create an invalid connection such as an exact duplicate or kind mismatch
+- **THEN** the existing validation error is reported and the existing connection(s), project content, and dirty state remain unchanged
 
 #### Scenario: Sidebar remove still deletes a connection
 
@@ -1056,3 +1090,32 @@ Inline node previews SHALL NOT change map preview selection or resolution, PBR s
 
 - **WHEN** the graph displays inline node previews and the user previews a map, previews the PBR sphere, or exports the configured maps
 - **THEN** the map preview and PBR sphere keep their 256×256 WebGPU behavior and exports keep the existing filenames, resolutions, formats, `metadata.json` structure, and workspace write flow
+
+### Requirement: Provide consistent numeric input controls
+
+Numeric node parameters and the export JPG quality control SHALL use a shared slider-plus-editable-field numeric input control. The control SHALL pair a range slider and an editable numeric field side by side with consistent theme styling and no native browser number stepper icons, SHALL honor explicit `min`, `max`, and `step` metadata, and SHALL derive a deterministic sensible fallback slider range when a bound is missing without restricting finite values typed into the editable field. The editable field SHALL support natural draft editing without prepending or reintroducing zeros, SHALL NOT emit empty or `NaN` values, SHALL propagate valid finite numbers on change, and SHALL revert empty or invalid drafts to the last valid value on blur. Both controls SHALL be accessible with the field retaining the parameter or field name, the slider exposing a distinct accessible name and current value, and the slider remaining keyboard adjustable. This control SHALL NOT change project schema, validation rules, or dirty-state behavior.
+
+#### Scenario: Adjust a numeric parameter with slider and field
+
+- **WHEN** a node has a numeric parameter such as Scale
+- **THEN** the node card renders a range slider and an editable numeric field side by side, dragging or keyboard-adjusting the slider and editing the field both update the parameter through the existing `onParamChange` path, and no browser number-input stepper icons are shown
+
+#### Scenario: Derive fallback slider ranges for unbounded parameters
+
+- **WHEN** a numeric parameter omits `min` or `max`
+- **THEN** the slider uses a deterministic sensible fallback range derived from the available definition metadata and default step, while explicit bounds and steps are honored and the editable field still accepts and commits finite values outside the slider range; existing bounded parameter validation remains unchanged
+
+#### Scenario: Edit numeric drafts naturally
+
+- **WHEN** the user clears the numeric field or enters intermediate draft text
+- **THEN** the field does not prepend or reintroduce a zero and does not emit empty or `NaN` values, valid finite values propagate on change, and an empty or invalid draft reverts to the last valid value on blur
+
+#### Scenario: Configure JPG quality with the shared control
+
+- **WHEN** the export settings panel renders the JPG quality control
+- **THEN** it uses the shared slider-plus-field UI with a 0–1 range and 0.05 step, updates `jpgQuality` through the existing `onChange` path, keeps the field accessible name `JPG quality` with a distinct slider accessible name, and disables both controls when the export format is not JPG
+
+#### Scenario: Keep numeric controls accessible and themed
+
+- **WHEN** the user navigates numeric controls with a keyboard or assistive technology or switches Exo shell themes
+- **THEN** the editable field retains the parameter or field accessible name, the slider has a distinct accessible name, exposes its current value, and is keyboard adjustable, and the shared control uses `--exo-*` theme tokens

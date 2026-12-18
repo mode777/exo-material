@@ -219,7 +219,10 @@ export function addConnection(
     from: { ...from },
     to: { ...to },
   }
-  return { ok: true, project: { ...project, connections: [...project.connections, connection] }, connection }
+  const connections = project.connections.filter(
+    (item) => item.to.nodeId !== to.nodeId || item.to.portId !== to.portId,
+  )
+  return { ok: true, project: { ...project, connections: [...connections, connection] }, connection }
 }
 
 export function removeConnection(
