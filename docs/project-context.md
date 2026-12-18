@@ -30,8 +30,10 @@ pipelines, and any non-WebGPU rendering fallback.
 - Living requirements docs live in `docs/requirements/`; architecture docs live
   in `docs/architecture.md`.
 - Deterministic checks live in `scripts/factory/checks.sh` (`npm test`,
-  `npm run lint`, `npm run typecheck`, `npm run build`). Dev server command is
-  `npm run dev --workspace plugin`.
+  `npm run lint`, `npm run typecheck`, `npm run build`). E2E checks live in
+  `scripts/factory/e2e.sh` (`npm run e2e`) and run automatically after
+  deterministic checks pass on a conflict-free factory branch. Dev server
+  command is `npm run dev --workspace plugin`.
 
 ## Project conventions and boundaries
 

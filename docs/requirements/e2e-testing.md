@@ -102,12 +102,27 @@ The Playwright suite SHALL verify that the editor and panel follow shell theme c
 
 ### Requirement: Run E2E as a pre-merge pull request workflow
 
-The repository SHALL provide a dedicated GitHub Actions workflow that builds the plugin, installs Chromium, and runs the Playwright suite on pull requests as a required merge check. It SHALL skip opted-out PRs at job level so the check resolves without running, and SHALL NOT alter `scripts/factory/checks.sh`.
+The repository SHALL provide a dedicated GitHub Actions workflow that builds the plugin, installs Chromium, and runs the Playwright suite on ordinary pull requests as a required merge check. It SHALL skip bot-triggered runs on factory implementation branches (handled automatically by the factory build loop) and opted-out PRs at job level so the check resolves without running, and SHALL NOT alter `scripts/factory/checks.sh`. The factory SHALL run `scripts/factory/e2e.sh` automatically after deterministic checks pass on a conflict-free branch, retry implementation on failure, and publish the `Playwright E2E` status only when E2E passes.
 
 #### Scenario: Run on ordinary pull requests
 
 - **WHEN** a pull request is opened, synchronized, reopened, marked ready for review, or relabeled on a normal branch
 - **THEN** the E2E workflow installs Chromium, builds the plugin, runs the E2E suite, and reports success or failure as its job result
+
+#### Scenario: Skip bot-triggered factory implementation runs in PR workflow
+
+- **WHEN** a pull request head branch starts with `factory/impl/issue-` and the event actor is `github-actions[bot]`
+- **THEN** the PR E2E workflow skips Playwright and the factory build loop runs `scripts/factory/e2e.sh` automatically after deterministic checks pass and the branch has no merge conflicts
+
+#### Scenario: Human updates to factory branches still run PR workflow E2E
+
+- **WHEN** a human updates a `factory/impl/issue-*` pull request
+- **THEN** the PR E2E workflow runs Playwright normally
+
+#### Scenario: Retry implementation when factory E2E fails
+
+- **WHEN** the factory E2E check fails after deterministic checks pass
+- **THEN** the Builder is automatically retried with the E2E failure output, and the PR is not marked ready for human review until E2E passes
 
 #### Scenario: Skip docs-only pull requests by label
 
