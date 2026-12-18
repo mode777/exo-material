@@ -2,6 +2,7 @@
 set -euo pipefail
 
 # Project-specific post-merge actions for auto-merged factory PRs.
+# See docs/factory-hooks.md for the factory hook contract.
 #
 # Events created by GITHUB_TOKEN merges do not trigger new push workflows, so
 # explicitly dispatch the Exo Material Pages deployment after a merge.

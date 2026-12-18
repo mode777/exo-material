@@ -60,6 +60,7 @@ gh variable set FACTORY_APPROVERS --repo OWNER/REPO --body "alice,bob"
 ```
 
 - Project context and conventions live in `docs/project-context.md`.
+- Project hook scripts (`checks.sh`, `e2e.sh`, `post_merge.sh`) and their contracts are documented in `docs/factory-hooks.md`.
 - Living requirements docs live in `docs/requirements/`; architecture docs live in `docs/architecture.md`.
 - Deterministic checks live in `scripts/factory/checks.sh` and run `npm test`, `npm run lint`, `npm run typecheck`, and `npm run build`.
 - Maintainer applies `factory:intake`; Clarifier asks only blocking questions. After the human approves scope with `/factory ready` or `factory:ready`, Planner posts a concise plan comment using `scripts/factory/plan_template.md` and implementation starts automatically.
