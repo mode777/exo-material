@@ -28,7 +28,7 @@ import {
   ZOOM_STEP,
   hasNodePreview,
   normalizeWheelDelta,
-  portCenterY,
+  portAnchorY,
   resetViewport,
   screenDeltaToGraphDelta,
   screenToGraph,
@@ -111,6 +111,7 @@ function wirePath(fromX: number, fromY: number, toX: number, toY: number): strin
 function buildWires(
   project: MaterialProject,
   positions: Map<string, NodePosition>,
+  collapsedNodeIds: ReadonlySet<string>,
 ): Array<{ id: string; d: string }> {
   const wires: Array<{ id: string; d: string }> = []
   for (const connection of project.connections) {
@@ -133,9 +134,13 @@ function buildWires(
     const sourcePreviewHeight = hasNodePreview(sourceDefinition) ? NODE_PREVIEW_HEIGHT : 0
     const targetPreviewHeight = hasNodePreview(targetDefinition) ? NODE_PREVIEW_HEIGHT : 0
     const sx = sourcePosition.x + NODE_WIDTH
-    const sy = sourcePosition.y + portCenterY(outputIndex, sourcePreviewHeight)
+    const sy =
+      sourcePosition.y +
+      portAnchorY(outputIndex, sourcePreviewHeight, collapsedNodeIds.has(source.id))
     const tx = targetPosition.x
-    const ty = targetPosition.y + portCenterY(inputIndex, targetPreviewHeight)
+    const ty =
+      targetPosition.y +
+      portAnchorY(inputIndex, targetPreviewHeight, collapsedNodeIds.has(target.id))
     wires.push({
       id: connection.id,
       d: wirePath(sx, sy, tx, ty),
@@ -148,6 +153,7 @@ function findPortAnchor(
   project: MaterialProject,
   positions: Map<string, NodePosition>,
   ref: PortRefWithDirection,
+  collapsedNodeIds: ReadonlySet<string>,
 ): { x: number; y: number } | null {
   const node = project.nodes.find((item) => item.id === ref.nodeId)
   if (!node) return null
@@ -161,7 +167,7 @@ function findPortAnchor(
   const previewHeight = hasNodePreview(definition) ? NODE_PREVIEW_HEIGHT : 0
   return {
     x: ref.direction === 'input' ? position.x : position.x + NODE_WIDTH,
-    y: position.y + portCenterY(index, previewHeight),
+    y: position.y + portAnchorY(index, previewHeight, collapsedNodeIds.has(node.id)),
   }
 }
 
@@ -213,6 +219,9 @@ export function GraphEditor({
   const [previewStates, setPreviewStates] = useState<ReadonlyMap<string, NodePreviewState>>(
     () => new Map(),
   )
+  const [collapsedNodeIds, setCollapsedNodeIds] = useState<ReadonlySet<string>>(() => new Set())
+  const collapsedNodeIdsRef = useRef(collapsedNodeIds)
+  collapsedNodeIdsRef.current = collapsedNodeIds
   const previewControllerRef = useRef<NodePreviewController | null>(null)
   const addMenuRef = useRef<HTMLDivElement | null>(null)
   const addTriggerRefs = useRef<Partial<Record<NodeCategory, HTMLButtonElement | null>>>({})
@@ -257,6 +266,7 @@ export function GraphEditor({
     const unsubscribe = controller.subscribe(() => {
       setPreviewStates(controller.getStates())
     })
+    controller.setCollapsedNodes(collapsedNodeIdsRef.current)
     controller.setProject(projectRef.current)
     setPreviewStates(controller.getStates())
     return () => {
@@ -269,6 +279,25 @@ export function GraphEditor({
   useEffect(() => {
     previewControllerRef.current?.setProject(project)
   }, [project])
+
+  useEffect(() => {
+    setCollapsedNodeIds((current) => {
+      if (current.size === 0) return current
+      const nodeIds = new Set(project.nodes.map((node) => node.id))
+      let changed = false
+      const next = new Set<string>()
+      for (const nodeId of current) {
+        if (nodeIds.has(nodeId)) next.add(nodeId)
+        else changed = true
+      }
+      return changed ? next : current
+    })
+  }, [project.nodes])
+
+  const collapsedIdsKey = [...collapsedNodeIds].sort().join('|')
+  useEffect(() => {
+    previewControllerRef.current?.setCollapsedNodes(collapsedNodeIdsRef.current)
+  }, [collapsedIdsKey])
 
   const previewableIdsKey = project.nodes
     .filter((node) => {
@@ -304,6 +333,7 @@ export function GraphEditor({
     return () => observer.disconnect()
   }, [
     previewableIdsKey,
+    collapsedIdsKey,
     previewEngine,
     workspace,
     previewDebounceMs,
@@ -322,7 +352,7 @@ export function GraphEditor({
       y: dragPosition?.nodeId === node.id ? dragPosition.y : node.y,
     })
   }
-  const wires = buildWires(project, positions)
+  const wires = buildWires(project, positions, collapsedNodeIds)
   const selectedConnectionExists =
     selectedConnectionId !== null &&
     project.connections.some((connection) => connection.id === selectedConnectionId)
@@ -330,11 +360,11 @@ export function GraphEditor({
   let pendingWire: { d: string; forbidden: boolean; freePoint: { x: number; y: number } } | null =
     null
   if (portDrag) {
-    const startAnchor = findPortAnchor(project, positions, portDrag.start)
+    const startAnchor = findPortAnchor(project, positions, portDrag.start, collapsedNodeIds)
     if (startAnchor) {
       const targetAnchor =
         portDrag.target && portDrag.target.direction !== portDrag.start.direction
-          ? findPortAnchor(project, positions, portDrag.target)
+          ? findPortAnchor(project, positions, portDrag.target, collapsedNodeIds)
           : null
       const freePoint = targetAnchor ?? portDrag.pointer
       const from = portDrag.start.direction === 'output' ? startAnchor : freePoint
@@ -731,6 +761,15 @@ export function GraphEditor({
     setMessage(null)
     if (selectedNodeId === nodeId) onSelectNode(null)
     onChange(removeNode(project, nodeId))
+  }
+
+  const handleToggleCollapsed = (nodeId: string) => {
+    setCollapsedNodeIds((current) => {
+      const next = new Set(current)
+      if (next.has(nodeId)) next.delete(nodeId)
+      else next.add(nodeId)
+      return next
+    })
   }
 
   const handleRemoveSelectedConnection = () => {
@@ -1138,6 +1177,8 @@ export function GraphEditor({
                 void handleParamAction(node.id, paramKey)
               }}
               preview={previewStates.get(node.id) ?? null}
+              collapsed={collapsedNodeIds.has(node.id)}
+              onToggleCollapsed={() => handleToggleCollapsed(node.id)}
             />
           )
         })}

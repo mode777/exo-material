@@ -3,14 +3,17 @@ import { getNodeDefinition } from '../graph/catalog'
 import {
   MAX_ZOOM,
   MIN_ZOOM,
+  NODE_HEADER_HEIGHT,
   NODE_PREVIEW_HEIGHT,
   NODE_PREVIEW_SIZE,
   NODE_WIDTH,
   PORT_ROW_HEIGHT,
   ZOOM_STEP,
   clampZoom,
+  collapsedAnchorY,
   hasNodePreview,
   normalizeWheelDelta,
+  portAnchorY,
   portCenterY,
   resetViewport,
   screenDeltaToGraphDelta,
@@ -33,6 +36,19 @@ describe('node preview layout helpers', () => {
     expect(portCenterY(3, NODE_PREVIEW_HEIGHT) - portCenterY(2, NODE_PREVIEW_HEIGHT)).toBe(
       PORT_ROW_HEIGHT,
     )
+  })
+
+  it('anchors collapsed ports at the header center regardless of preview height or port index', () => {
+    const collapsedY = NODE_HEADER_HEIGHT / 2
+    expect(collapsedAnchorY()).toBe(collapsedY)
+    expect(portAnchorY(0, 0, true)).toBe(collapsedY)
+    expect(portAnchorY(1, NODE_PREVIEW_HEIGHT, true)).toBe(collapsedY)
+    expect(portAnchorY(5, 320, true)).toBe(collapsedY)
+  })
+
+  it('uses expanded port positions when a node is not collapsed', () => {
+    expect(portAnchorY(2, 0, false)).toBe(portCenterY(2, 0))
+    expect(portAnchorY(2, NODE_PREVIEW_HEIGHT)).toBe(portCenterY(2, NODE_PREVIEW_HEIGHT))
   })
 
   it('reports preview capability from node definitions', () => {

@@ -947,6 +947,35 @@ Every catalog node whose definition has at least one output port of kind `color`
 - **WHEN** the graph contains a Map Output node or an unknown node type
 - **THEN** its card renders no inline preview area and keeps its existing card geometry
 
+### Requirement: Collapse node cards per node
+
+Every known node card SHALL provide a per-node collapse toggle in its header whose state is independent for each node and initially expanded. Collapsing a card SHALL hide its inline preview area (when present) and its ports section while keeping the header, delete action, and parameter controls visible and interactive. Toggle state SHALL be ephemeral UI state: it SHALL NOT be written to `*.material.json`, mark the project dirty, or persist. Wires and pending wires SHALL use collapsed-aware anchor positions at the card edge and restore per-port anchors when expanded. Preview evaluation SHALL be skipped for collapsed nodes and resume or reuse cached previews when expanded and visible. The toggle SHALL be an accessible header button with `aria-expanded`, and activating it SHALL NOT start node dragging or change selection.
+
+#### Scenario: Toggle a single node card
+
+- **WHEN** the user activates a node card's header collapse toggle
+- **THEN** only that node collapses, the toggle exposes its state with an accessible name and `aria-expanded`, and the action does not start a node drag, change selection, modify the project, or mark it dirty
+
+#### Scenario: Collapsed card contents
+
+- **WHEN** a node card is collapsed
+- **THEN** its inline preview element and all input and output port buttons are omitted while its header, delete button, and parameter controls remain visible and interactive; nodes without previews still hide their ports
+
+#### Scenario: Wire anchors follow collapse state
+
+- **WHEN** a connection or pending wire touches a collapsed node
+- **THEN** the wire anchors at the collapsed card's header-side card edge and repositions when the node is expanded back to its normal port-row anchor
+
+#### Scenario: Node previews skip collapsed cards
+
+- **WHEN** a node is collapsed
+- **THEN** preview scheduling and rendering exclude it; expanding a visible collapsed node with a pending preview schedules its render again, while a cached preview remains reusable without an unnecessary re-render
+
+#### Scenario: Collapse state stays out of project data
+
+- **WHEN** the user toggles node collapse state and the project is serialized or saved
+- **THEN** no collapse fields appear in the schema v1 project content and the project change/dirty path is not invoked
+
 ### Requirement: Composite multi-output node previews
 
 A node with more than one texture output port SHALL render a single composite inline preview that displays every output port; it SHALL NOT render separate per-port previews or require the user to pick an output.

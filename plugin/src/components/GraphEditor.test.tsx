@@ -10,8 +10,14 @@ import type {
   NodePreviewImage,
   NodePreviewRenderResult,
 } from '../webgpu/nodePreviewRenderer'
+import { serializeProject } from '../graph/project'
 import { GraphEditor } from './GraphEditor'
-import { NODE_PREVIEW_HEIGHT, NODE_WIDTH, portCenterY } from './graphLayout'
+import {
+  NODE_PREVIEW_HEIGHT,
+  NODE_WIDTH,
+  collapsedAnchorY,
+  portCenterY,
+} from './graphLayout'
 
 afterEach(() => {
   cleanup()
@@ -340,5 +346,146 @@ describe('GraphEditor node previews', () => {
     const unknown = container.querySelector('[data-node-id="mystery"]')
     expect(unknown?.classList.contains('node-unknown')).toBe(true)
     expect(unknown?.querySelector('.node-preview')).toBeNull()
+  })
+
+  it('toggles collapsed state independently per node without changing the project', () => {
+    const debounce = manualDebounce()
+    const fake = fakeEngine()
+    const onChange = vi.fn()
+    const initial = project([
+      node('a', 'noise', {}, 0, 0),
+      node('b', 'checker', {}, 0, 200),
+    ])
+    const serialized = serializeProject(initial)
+    const { container } = render(
+      <GraphEditor
+        project={initial}
+        onChange={onChange}
+        selectedNodeId={null}
+        onSelectNode={vi.fn()}
+        previewEngine={fake.engine}
+        previewDebounce={debounce.debounce}
+      />,
+    )
+    const cardA = container.querySelector('[data-node-id="a"]') as HTMLElement
+    const cardB = container.querySelector('[data-node-id="b"]') as HTMLElement
+    fireEvent.click(within(cardA).getByRole('button', { name: 'Collapse a' }))
+
+    expect(cardA.classList.contains('collapsed')).toBe(true)
+    expect(cardA.querySelector('.node-preview')).toBeNull()
+    expect(cardA.querySelector('.node-ports')).toBeNull()
+    expect(cardB.classList.contains('collapsed')).toBe(false)
+    expect(cardB.querySelector('.node-preview')).toBeTruthy()
+    expect(cardB.querySelector('.node-ports')).toBeTruthy()
+    expect(
+      within(cardA).getByRole('button', { name: 'Expand a' }).getAttribute('aria-expanded'),
+    ).toBe('false')
+    expect(
+      within(cardB).getByRole('button', { name: 'Collapse b' }).getAttribute('aria-expanded'),
+    ).toBe('true')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(serializeProject(initial)).toBe(serialized)
+    expect(serializeProject(initial)).not.toContain('collapsed')
+  })
+
+  it('anchors wires to collapsed card headers and restores port anchors when expanded', () => {
+    const debounce = manualDebounce()
+    const fake = fakeEngine()
+    const onChange = vi.fn()
+    const initial = project(
+      [
+        node('noise', 'noise', {}, 0, 0),
+        node('out', 'material-output', {}, 300, 0),
+      ],
+      [connect('c1', 'noise', 'out', 'out', 'baseColor')],
+    )
+    const { container } = render(
+      <GraphEditor
+        project={initial}
+        onChange={onChange}
+        selectedNodeId={null}
+        onSelectNode={vi.fn()}
+        previewEngine={fake.engine}
+        previewDebounce={debounce.debounce}
+      />,
+    )
+    const wirePath = () =>
+      container.querySelector('.wire[data-connection-id="c1"]')?.getAttribute('d')
+    const expandedSourceY = portCenterY(0, NODE_PREVIEW_HEIGHT)
+    const expandedTargetY = portCenterY(0)
+    const collapsedY = collapsedAnchorY()
+
+    expect(wirePath()).toBe(
+      `M ${NODE_WIDTH} ${expandedSourceY} C ${NODE_WIDTH + 40} ${expandedSourceY}, 260 ${expandedTargetY}, 300 ${expandedTargetY}`,
+    )
+    const noiseCard = container.querySelector('[data-node-id="noise"]') as HTMLElement
+    const outCard = container.querySelector('[data-node-id="out"]') as HTMLElement
+
+    fireEvent.click(within(noiseCard).getByRole('button', { name: 'Collapse noise' }))
+    expect(wirePath()).toBe(
+      `M ${NODE_WIDTH} ${collapsedY} C ${NODE_WIDTH + 40} ${collapsedY}, 260 ${expandedTargetY}, 300 ${expandedTargetY}`,
+    )
+
+    fireEvent.click(within(outCard).getByRole('button', { name: 'Collapse out' }))
+    expect(wirePath()).toBe(
+      `M ${NODE_WIDTH} ${collapsedY} C ${NODE_WIDTH + 40} ${collapsedY}, 260 ${collapsedY}, 300 ${collapsedY}`,
+    )
+
+    fireEvent.click(within(noiseCard).getByRole('button', { name: 'Expand noise' }))
+    expect(wirePath()).toBe(
+      `M ${NODE_WIDTH} ${expandedSourceY} C ${NODE_WIDTH + 40} ${expandedSourceY}, 260 ${collapsedY}, 300 ${collapsedY}`,
+    )
+
+    fireEvent.click(within(outCard).getByRole('button', { name: 'Expand out' }))
+    expect(wirePath()).toBe(
+      `M ${NODE_WIDTH} ${expandedSourceY} C ${NODE_WIDTH + 40} ${expandedSourceY}, 260 ${expandedTargetY}, 300 ${expandedTargetY}`,
+    )
+    expect(onChange).not.toHaveBeenCalled()
+    expect(serializeProject(initial)).not.toContain('collapsed')
+  })
+
+  it('skips collapsed node previews, re-enqueues them on expand, and reuses cached previews', async () => {
+    const Observer = installObserver()
+    const debounce = manualDebounce()
+    const fake = fakeEngine()
+    const { container } = render(
+      <Harness
+        initial={project([node('a', 'noise'), node('b', 'checker')])}
+        engine={fake.engine}
+        debounce={debounce.debounce}
+      />,
+    )
+    const cardA = container.querySelector('[data-node-id="a"]') as HTMLElement
+    fireEvent.click(within(cardA).getByRole('button', { name: 'Collapse a' }))
+    expect(container.querySelector('[data-node-preview-id="a"]')).toBeNull()
+    const collapsedObserver = Observer.instances.at(-1)
+    if (!collapsedObserver) throw new Error('IntersectionObserver was not created')
+    expect(
+      collapsedObserver.observed.map((element) => (element as HTMLElement).dataset.nodePreviewId),
+    ).toEqual(['b'])
+
+    act(() => collapsedObserver.trigger(previewFor('b'), true))
+    await flushDebounce(debounce)
+    expect(fake.renderNodePreview.mock.calls.map((call) => call[1])).toEqual(['b'])
+    expect(within(previewFor('b')).getByRole('img', { name: 'Preview for Checker Pattern b' })).toBeTruthy()
+    fake.renderNodePreview.mockClear()
+
+    fireEvent.click(within(cardA).getByRole('button', { name: 'Expand a' }))
+    expect(container.querySelector('[data-node-preview-id="a"]')).toBeTruthy()
+    const expandedObserver = Observer.instances.at(-1)
+    if (!expandedObserver) throw new Error('IntersectionObserver was not created')
+    expect(
+      expandedObserver.observed
+        .map((element) => (element as HTMLElement).dataset.nodePreviewId)
+        .sort(),
+    ).toEqual(['a', 'b'])
+    act(() => {
+      expandedObserver.trigger(previewFor('a'), true)
+      expandedObserver.trigger(previewFor('b'), true)
+    })
+    await flushDebounce(debounce)
+    expect(fake.renderNodePreview.mock.calls.map((call) => call[1])).toEqual(['a'])
+    expect(within(previewFor('a')).getByRole('img', { name: 'Preview for Noise a' })).toBeTruthy()
+    expect(within(previewFor('b')).getByRole('img', { name: 'Preview for Checker Pattern b' })).toBeTruthy()
   })
 })
