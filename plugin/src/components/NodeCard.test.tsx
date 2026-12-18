@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultParams, getNodeDefinition } from '../graph/catalog'
 import type { GraphNode } from '../graph/types'
@@ -109,5 +109,55 @@ describe('NodeCard node previews', () => {
   it('omits the inline texture preview for Compose Material', () => {
     const { container } = renderCard('compose-material')
     expect(container.querySelector('.node-preview')).toBeNull()
+  })
+})
+
+describe('NodeCard numeric parameters', () => {
+  it('renders a slider and editable field and routes both through onParamChange', () => {
+    const node = makeNode('noise-1', 'noise')
+    const definition = getNodeDefinition('noise')
+    if (!definition) throw new Error('Unknown node type noise')
+    const onParamChange = vi.fn()
+    render(
+      <NodeCard
+        node={node}
+        definition={definition}
+        x={node.x}
+        y={node.y}
+        selected={false}
+        pendingPortId={null}
+        onSelect={vi.fn()}
+        onStartDrag={vi.fn()}
+        onDelete={vi.fn()}
+        onParamChange={onParamChange}
+        onPortClick={vi.fn()}
+      />,
+    )
+
+    const field = screen.getByLabelText('Scale') as HTMLInputElement
+    const slider = screen.getByRole('slider', { name: 'Scale slider' }) as HTMLInputElement
+    expect(field.type).toBe('text')
+    expect(field.getAttribute('inputmode')).toBe('decimal')
+    expect(field.value).toBe('8')
+    expect(slider.type).toBe('range')
+    expect(slider.getAttribute('min')).toBe('1')
+    expect(slider.getAttribute('step')).toBe('1')
+    expect(document.querySelector('input[type="number"]')).toBeNull()
+
+    fireEvent.change(slider, { target: { value: '5' } })
+    expect(onParamChange).toHaveBeenCalledWith('scale', 5)
+
+    onParamChange.mockClear()
+    fireEvent.change(field, { target: { value: '12' } })
+    expect(onParamChange).toHaveBeenCalledWith('scale', 12)
+  })
+
+  it('keeps non-numeric parameter controls unchanged', () => {
+    renderCard('material')
+    const folder = screen.getByLabelText('Material folder') as HTMLInputElement
+    expect(folder.type).toBe('text')
+    expect(folder.value).toBe('')
+    expect(screen.queryByRole('slider')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Pick material…' })).toBeTruthy()
   })
 })

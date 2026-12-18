@@ -9,6 +9,7 @@ import {
   NODE_WIDTH,
   hasNodePreview,
 } from './graphLayout'
+import { NumericControl } from './NumericControl'
 
 interface DragTargetPort {
   portId: string
@@ -87,16 +88,14 @@ function ParamControl({
   if (param.type === 'number') {
     const numeric = typeof value === 'number' ? value : param.defaultValue
     return (
-      <input
-        type="number"
+      <NumericControl
+        label={param.label}
         value={numeric}
         min={param.min}
         max={param.max}
         step={param.step}
-        onChange={(event) => {
-          const next = Number(event.target.value)
-          if (event.target.value !== '' && Number.isFinite(next)) onParamChange(param.key, next)
-        }}
+        defaultValue={param.defaultValue}
+        onChange={(next) => onParamChange(param.key, next)}
       />
     )
   }
@@ -296,12 +295,19 @@ export function NodeCard({
         <div className="node-params">
           {definition.params.map((param) => {
             const busy = activeParamKey === param.key
+            const control = (
+              <>
+                <span>{param.label}</span>
+                <ParamControl node={node} param={param} onParamChange={onParamChange} />
+              </>
+            )
             return (
               <div key={param.key} className="node-param">
-                <label className="node-param-label">
-                  <span>{param.label}</span>
-                  <ParamControl node={node} param={param} onParamChange={onParamChange} />
-                </label>
+                {param.type === 'number' ? (
+                  <div className="node-param-label">{control}</div>
+                ) : (
+                  <label className="node-param-label">{control}</label>
+                )}
                 {param.action ? (
                   <button
                     type="button"

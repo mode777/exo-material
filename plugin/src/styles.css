@@ -518,6 +518,65 @@ select {
   color: var(--exo-input-fg);
 }
 
+.numeric-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.numeric-control-slider {
+  flex: 1 1 48px;
+  width: auto;
+  min-width: 0;
+  padding: 0;
+  accent-color: var(--exo-accent);
+  background: var(--exo-input-bg);
+  border: 1px solid var(--exo-input-border);
+  border-radius: var(--exo-radius);
+}
+
+.numeric-control-field {
+  flex: 0 0 auto;
+  width: 56px;
+  min-width: 0;
+  padding: 4px 6px;
+  color: var(--exo-input-fg);
+  background: var(--exo-input-bg);
+  border: 1px solid var(--exo-input-border);
+  border-radius: var(--exo-radius);
+  font-family: var(--exo-font-mono);
+  text-align: right;
+}
+
+.numeric-control input[type='number'],
+.numeric-control-field {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.numeric-control input[type='number']::-webkit-outer-spin-button,
+.numeric-control input[type='number']::-webkit-inner-spin-button,
+.numeric-control-field::-webkit-outer-spin-button,
+.numeric-control-field::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.node-param .numeric-control {
+  flex: 1 1 auto;
+  max-width: 150px;
+}
+
+.node-param .numeric-control-slider {
+  width: auto;
+}
+
+.node-param .numeric-control-field {
+  width: 54px;
+}
+
 .node-param-picker {
   flex-shrink: 0;
 }
@@ -571,6 +630,20 @@ select {
 .field-row input,
 .field-row select {
   width: 130px;
+}
+
+.field-row .numeric-control {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  max-width: 220px;
+}
+
+.field-row .numeric-control-slider {
+  width: auto;
+}
+
+.field-row .numeric-control-field {
+  width: 64px;
 }
 
 .probe-ok {
