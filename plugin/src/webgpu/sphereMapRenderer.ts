@@ -19,7 +19,12 @@ import {
   resolveStepImageSource,
   type MaterialSourceCache,
 } from './materialStepSource'
-import { generateNodeShader, generateSourceShader, type GeneratedNodeShader } from './shaderGen'
+import {
+  generateNodeShader,
+  generateSourceShader,
+  shaderPipelineCacheKey,
+  type GeneratedNodeShader,
+} from './shaderGen'
 import {
   imageMimeType,
   type ImageChannel,
@@ -502,7 +507,7 @@ export class SphereMapRenderer {
     step: PreviewStep,
     shader: GeneratedNodeShader,
   ): Promise<GPURenderPipeline> {
-    const key = `${step.nodeType}:${step.portId}:${shader.inputs.length}`
+    const key = shaderPipelineCacheKey(step, shader)
     const cached = this.pipelines.get(key)
     if (cached) return cached
     const created = (async () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { defaultParams, getNodeDefinition } from '../graph/catalog'
 import type { ParamValues } from '../graph/types'
+import { createNodeRegistry, registerNode, replaceNodeRegistry } from '../framework/nodeRegistry'
 import type { PreviewStep } from './graphPlan'
 import {
   PREVIEW_NODE_TYPES,
@@ -99,10 +100,15 @@ describe('shader generation', () => {
     expect(blur.code).toContain('textureSampleLevel(tex0, samp')
 
     const mix = generateNodeShader(
-      step('mix', { opacity: 0.75 }, { a: 'a:out', b: 'b:out', factor: 'f:out' }),
+      step(
+        'mix',
+        { dataType: 'color', blendType: 'multiply', clampResult: 'on' },
+        { a: 'a:out', b: 'b:out', factor: 'f:out' },
+      ),
     )
-    expect(mix.uniforms[0]).toBe(0.75)
-    expect(mix.code).toContain('mix(a.rgb, b.rgb, t)')
+    expect(mix.uniforms).toHaveLength(16)
+    expect(mix.code).toContain('mix(a, a * b, k)')
+    expect(mix.code).toContain('let result = clamp(blended, vec3<f32>(0.0), vec3<f32>(1.0));')
 
     const ramp = generateNodeShader(
       step('color-ramp', { low: '#ff0000', high: '#00ff00', midpoint: 0.25 }, { in: 'g:out' }),
@@ -111,15 +117,71 @@ describe('shader generation', () => {
     expect(ramp.code).toContain('params.p1.x')
   })
 
-  it('packs Blend Normal opacity and binds normal and factor inputs in order', () => {
-    const blend = generateNodeShader(
-      step('blend-normal', { opacity: 0.75 }, { a: 'a:out', b: 'b:out', factor: 'f:out' }),
+  it('passes Mix input bindings in definition order and emits Factor texture or default', () => {
+    const connected = generateNodeShader(
+      step('mix', { dataType: 'normal' }, { a: 'a:out', b: 'b:out', factor: 'f:out' }),
     )
-    expect(blend.uniforms[0]).toBe(0.75)
-    expect(blend.inputs.map((input) => input.portId)).toEqual(['a', 'b', 'factor'])
-    expect(blend.code).toContain('@binding(2) var tex0: texture_2d<f32>;')
-    expect(blend.code).toContain('@binding(3) var tex1: texture_2d<f32>;')
-    expect(blend.code).toContain('@binding(4) var tex2: texture_2d<f32>;')
+    expect(connected.inputs).toEqual([
+      { portId: 'a', textureKey: 'a:out' },
+      { portId: 'b', textureKey: 'b:out' },
+      { portId: 'factor', textureKey: 'f:out' },
+    ])
+    expect(connected.code).toContain('@binding(2) var tex0: texture_2d<f32>;')
+    expect(connected.code).toContain('@binding(3) var tex1: texture_2d<f32>;')
+    expect(connected.code).toContain('@binding(4) var tex2: texture_2d<f32>;')
+    expect(connected.code).toContain('textureSampleLevel(tex2, samp, uv, 0.0).r')
+    expect(connected.code).toContain('let k = clamp(factor, 0.0, 1.0);')
+    expect(connected.code).not.toContain('opacity')
+
+    const unconnected = generateNodeShader(
+      step('mix', { dataType: 'color' }, { a: 'a:out', b: 'b:out', factor: null }),
+    )
+    expect(unconnected.inputs).toEqual([
+      { portId: 'a', textureKey: 'a:out' },
+      { portId: 'b', textureKey: 'b:out' },
+      { portId: 'factor', textureKey: null },
+    ])
+    expect(unconnected.code).toContain('let factor = 0.5;')
+    expect(unconnected.code).not.toContain('textureSampleLevel(tex2')
+    expect(unconnected.code).toContain('let k = clamp(factor, 0.0, 1.0);')
+  })
+
+  it('passes step input bindings to shader hooks for uniform packing and shader generation', () => {
+    const previous = replaceNodeRegistry(createNodeRegistry())
+    try {
+      const seen: Array<Record<string, string | null>> = []
+      registerNode({
+        definition: {
+          type: 'input-probe',
+          label: 'Input Probe',
+          category: 'filter',
+          description: 'Test shader input binding contract.',
+          inputs: [{ id: 'in', label: 'Input', kind: 'gray', optional: true }],
+          outputs: [{ id: 'out', label: 'Output', kind: 'gray' }],
+          params: [],
+        },
+        shader: ({ inputs }) => {
+          seen.push({ ...inputs })
+          return {
+            uniforms: new Float32Array(16),
+            fragmentBody: '@fragment\nfn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }',
+          }
+        },
+      })
+      const probeStep: PreviewStep = {
+        nodeId: 'probe',
+        nodeType: 'input-probe',
+        portId: 'out',
+        inputs: { in: 'upstream:out' },
+        resolution: 256,
+        params: {},
+      }
+      packUniforms(probeStep)
+      generateNodeShader(probeStep)
+      expect(seen).toEqual([{ in: 'upstream:out' }, { in: 'upstream:out' }])
+    } finally {
+      replaceNodeRegistry(previous)
+    }
   })
 
   it('packs math operations, channel-split components and channel-merge inputs', () => {

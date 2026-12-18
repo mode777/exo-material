@@ -34,7 +34,7 @@ export function buildNodePreviewPlan(
   if (!targetDefinition) {
     return { ok: false, error: `Unknown node type "${targetNode.type}".` }
   }
-  const targetPorts = getTextureOutputPorts(targetDefinition)
+  const targetPorts = getTextureOutputPorts(targetDefinition, targetNode.params)
   if (targetPorts.length === 0) {
     return {
       ok: false,

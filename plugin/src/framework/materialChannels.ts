@@ -1,3 +1,4 @@
+import { resolvePortKind } from './nodeUtils'
 import { getNodeDefinition, getNodeRegistration } from './nodeRegistry'
 import { MATERIAL_PORT_KIND } from '../graph/types'
 import type {
@@ -85,10 +86,11 @@ function resolveChannelProducer(
       `Node "${node.id}" (${definition.label}) has no output port "${from.portId}".`,
     )
   }
-  if (TEXTURE_PORT_KINDS.has(port.kind)) {
+  const portKind = resolvePortKind(port, node.params, definition)
+  if (TEXTURE_PORT_KINDS.has(portKind)) {
     return { status: 'texture', ref: from }
   }
-  if (port.kind !== MATERIAL_PORT_KIND) {
+  if (portKind !== MATERIAL_PORT_KIND) {
     return missing(
       channel,
       `Output port "${port.label}" on node "${node.id}" has no concrete material channel.`,
@@ -240,7 +242,7 @@ export function resolveOutputSlotProduction(
   const definition = getNodeDefinition(outputNode.type)
   if (!definition) return { status: 'unconnected' }
   for (const inputPort of definition.inputs) {
-    if (inputPort.kind !== MATERIAL_PORT_KIND) continue
+    if (resolvePortKind(inputPort, outputNode.params, definition) !== MATERIAL_PORT_KIND) continue
     const materialConnection = findInputConnection(project, outputNode.id, inputPort.id)
     if (!materialConnection) continue
     const channel = slot.pbrChannel ?? findBindingChannel(inputPort.materialChannels, slot.id)

@@ -20,6 +20,13 @@ export interface GeneratedNodeShader {
   uniforms: Float32Array
 }
 
+export function shaderPipelineCacheKey(
+  step: PreviewStep,
+  shader: GeneratedNodeShader,
+): string {
+  return `${step.nodeType}:${step.portId}:${shader.inputs.length}:${shader.code}`
+}
+
 const VERTEX_SHADER = `struct VertexOutput {
   @builtin(position) position: vec4<f32>,
   @location(0) uv: vec2<f32>,
@@ -57,6 +64,7 @@ export function packUniforms(step: PreviewStep): Float32Array {
     params: step.params,
     portId: step.portId,
     resolution: step.resolution,
+    inputs: step.inputs,
   }).uniforms
 }
 
@@ -95,6 +103,7 @@ export function generateNodeShader(step: PreviewStep): GeneratedNodeShader {
     params: step.params as ParamValues,
     portId: step.portId,
     resolution: step.resolution,
+    inputs: step.inputs,
   })
   const code = `struct Params {
   p0: vec4<f32>,

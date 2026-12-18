@@ -1,4 +1,44 @@
-import type { ParamValues } from '../graph/types'
+import { MATERIAL_PORT_KIND } from '../graph/types'
+import type {
+  NodeDefinition,
+  ParamValues,
+  PortDefinition,
+  PortKind,
+} from '../graph/types'
+
+const PORT_KINDS: ReadonlySet<string> = new Set([
+  'color',
+  'gray',
+  'normal',
+  MATERIAL_PORT_KIND,
+])
+
+function isPortKind(value: unknown): value is PortKind {
+  return typeof value === 'string' && PORT_KINDS.has(value)
+}
+
+export function resolvePortKind(
+  port: PortDefinition,
+  params: ParamValues = {},
+  definition?: NodeDefinition,
+): PortKind | 'any' {
+  if (port.kind !== 'any') return port.kind
+  if (!port.kindFromParam) return 'any'
+  const param = definition?.params.find((candidate) => candidate.key === port.kindFromParam)
+  if (definition && (!param || param.type !== 'select')) return 'any'
+  const allowed =
+    param?.type === 'select' ? new Set(param.options.map((option) => option.value)) : null
+  const value = params[port.kindFromParam]
+  if (isPortKind(value) && (!allowed || allowed.has(value))) return value
+  if (
+    param?.type === 'select' &&
+    isPortKind(param.defaultValue) &&
+    (!allowed || allowed.has(param.defaultValue))
+  ) {
+    return param.defaultValue
+  }
+  return 'any'
+}
 
 export function numberParam(params: ParamValues, key: string, fallback: number): number {
   const value = params[key]

@@ -242,11 +242,11 @@ describe('buildPreviewPlan', () => {
     if (!result.ok) expect(result.error).toMatch(/^Graph validation failed:/)
   })
 
-  it('plans Blend Normal from normal inputs with a gray factor into Material Output', () => {
+  it('plans Mix normal mode from normal inputs with a gray factor into Material Output', () => {
     const graph = project(
       [
         node('mat', 'material', { folder: '/PolyHaven/rock_face_03' }),
-        node('blend', 'blend-normal'),
+        node('blend', 'mix', { dataType: 'normal' }),
         node('out', 'material-output'),
       ],
       [
@@ -258,9 +258,10 @@ describe('buildPreviewPlan', () => {
       ],
     )
     const plan = expectPlan(buildPreviewPlan(graph, 'normal'))
-    expect(plan.steps.map((step) => step.nodeType)).toContain('blend-normal')
-    const blendStep = plan.steps.find((step) => step.nodeType === 'blend-normal')
-    if (!blendStep) throw new Error('Missing blend-normal step')
+    expect(plan.steps.map((step) => step.nodeType)).toContain('mix')
+    const blendStep = plan.steps.find((step) => step.nodeType === 'mix')
+    if (!blendStep) throw new Error('Missing mix step')
+    expect(blendStep.params.dataType).toBe('normal')
     expect(blendStep.inputs).toEqual({
       a: 'mat:normal',
       b: 'mat:normal',
@@ -275,6 +276,39 @@ describe('buildPreviewPlan', () => {
     expect(shader.code).toContain('@binding(2) var tex0: texture_2d<f32>;')
     expect(shader.code).toContain('@binding(3) var tex1: texture_2d<f32>;')
     expect(shader.code).toContain('@binding(4) var tex2: texture_2d<f32>;')
+    expect(shader.code).toContain('textureSampleLevel(tex2, samp, uv, 0.0).r')
+  })
+
+  it('plans Mix color mode into baseColor and records an unconnected Factor as null', () => {
+    const graph = project(
+      [
+        node('mat', 'material'),
+        node('blend', 'mix'),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'blend', 'a'),
+        connect('c2', 'mat', 'diffuse', 'blend', 'b'),
+        connect('c3', 'blend', 'out', 'out', 'baseColor'),
+      ],
+    )
+    const plan = expectPlan(buildPreviewPlan(graph, 'baseColor'))
+    const blendStep = plan.steps.find((step) => step.nodeType === 'mix')
+    if (!blendStep) throw new Error('Missing mix step')
+    expect(blendStep.params.dataType).toBe('color')
+    expect(blendStep.inputs).toEqual({
+      a: 'mat:diffuse',
+      b: 'mat:diffuse',
+      factor: null,
+    })
+    const shader = generateNodeShader(blendStep)
+    expect(shader.inputs).toEqual([
+      { portId: 'a', textureKey: 'mat:diffuse' },
+      { portId: 'b', textureKey: 'mat:diffuse' },
+      { portId: 'factor', textureKey: null },
+    ])
+    expect(shader.code).toContain('let factor = 0.5;')
+    expect(shader.code).not.toContain('textureSampleLevel(tex2')
   })
 })
 

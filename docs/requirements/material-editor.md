@@ -44,34 +44,49 @@ The material editor SHALL provide procedural generator, image input, Material In
 - **WHEN** the user builds a material graph
 - **THEN** the catalog exposes procedural generators (noise, Voronoi, gradients, patterns), image inputs, Material Input, filters/blends/color ramps, math/channel operations, Compose Material and Decompose Material under a Material category, and a Material Output node with typed inputs for Base Color / Diffuse, Normal (OpenGL), Roughness, Metalness, AO, and Height / Displacement
 
-#### Scenario: Blend Normal is available in the Blend category
+#### Scenario: Mix is available in the Blend category
 
 - **WHEN** the user opens the node catalog in the editor
-- **THEN** the Blend Normal (`blend-normal`) node is listed in the Blend category with normal-kind inputs `A` and `B`, a gray `Factor` input, a normal-kind `Output`, and an `opacity` number parameter defaulting to `0.5` with a range of `0` to `1`, while the Mix node remains a color-only blend
+- **THEN** the merged Mix (`mix`) node is listed in the Blend category with required `A` and `B` inputs, an optional gray `Factor` input defaulting to `0.5` when unconnected, a single `Output`, and select parameters for Data Type (`color` default, `gray`/Float, and `normal`), Blend Type defaulting to Mix across Blender Mix modes, Clamp Factor (On/Off, default On), and Clamp Result (On/Off, default Off), with no `opacity` parameter; the old `blend-normal` node is no longer listed
 
 #### Scenario: Map Output is no longer offered
 
 - **WHEN** the user opens the node catalog in the editor
 - **THEN** the legacy Map Output (`map-output`) node type is not listed, and the Material Output node is the only output node type
 
-### Requirement: Blend normal maps with Reoriented Normal Mapping
+### Requirement: Blend inputs with Blender-style Mix modes and Reoriented Normal Mapping
 
-The material editor SHALL provide a Blend Normal node that blends two OpenGL tangent-space normal maps using Reoriented Normal Mapping (the angle-corrected algorithm used by Unreal Engine's `BlendAngleCorrectedNormals`). It SHALL accept only normal-kind connections on its `A` and `B` inputs and produce a normal-kind `Output`, and its preview and export SHALL be evaluated through the existing node registry like every other node.
+The material editor SHALL provide a merged Mix (`mix`) node whose port kinds and output kind follow its Data Type select (Color → `color`, Float/Gray → `gray`, Normal → `normal`). In Color mode it SHALL apply Blender-style Mix blend formulas; in Float/Gray mode it SHALL mix the scalar channel; in Normal mode it SHALL blend OpenGL tangent-space normal maps using Reoriented Normal Mapping (the angle-corrected algorithm used by Unreal Engine's `BlendAngleCorrectedNormals`). It SHALL use the Factor input directly without opacity multiplication, defaulting to `0.5` when unconnected, apply Clamp Factor and Clamp Result independently, and output alpha 1. Its preview, node preview, and export SHALL be evaluated through the existing node registry like every other node.
 
-#### Scenario: Blend normal maps with factor and opacity
+#### Scenario: Mix color inputs with Blender Mix blend modes
 
-- **WHEN** the Blend Normal node receives 0–1 RGB normal maps on `A` and `B`, a grayscale `Factor` input, and an `opacity` parameter
-- **THEN** it decodes the OpenGL tangent-space RGB inputs from 0–1, computes the Reoriented Normal Mapping blend, applies `clamp(factor * opacity, 0, 1)` to interpolate between the normalized `A` normal at factor 0 and the full RNM result at factor 1, and renormalizes and re-encodes the result to 0–1 RGB with alpha 1
+- **WHEN** the Mix node is in Color mode and receives 0–1 RGB inputs on `A` and `B`, a Factor input, and a blend mode
+- **THEN** it mixes the inputs using Blender's Mix blend formulas (Mix, Darken, Multiply, Burn, Lighten, Screen, Overlay, Soft Light, Hard Light, Difference, Exclusion, Hue, Saturation, Color, Value, Divide, Add, Subtract, Linear Light, Dodge), applies Clamp Factor and Clamp Result independently, uses `0.5` when Factor is unconnected, and outputs alpha 1
 
-#### Scenario: Reject non-normal connections
+#### Scenario: Mix float or gray inputs
 
-- **WHEN** the user attempts to connect a color or grayscale output to the Blend Normal node's `A` or `B` input
-- **THEN** the connection is rejected with the existing data-kind mismatch error, while normal-kind connections into `A` and `B` and from `Output` to Material Output's Normal (OpenGL) input are accepted
+- **WHEN** the Mix node is in Float/Gray mode and receives grayscale inputs on `A` and `B`
+- **THEN** its `A`, `B`, and `Output` ports use the `gray` kind, it mixes the scalar channel with Factor, applies the clamp toggles, and outputs a gray-compatible RGB value with alpha 1
 
-#### Scenario: Preview and export Blend Normal through the registry
+#### Scenario: Blend normal maps with Reoriented Normal Mapping
 
-- **WHEN** a graph connects a Blend Normal node into Material Output's Normal (OpenGL) input and renders a preview or export
-- **THEN** the Blend Normal node is planned and evaluated through the existing node registry and shader hook without framework or schema changes, and the Mix node keeps its color-only behavior
+- **WHEN** the Mix node is in Normal mode and receives 0–1 RGB normal maps on `A` and `B` and a grayscale `Factor` input
+- **THEN** its ports use the `normal` kind, it decodes the OpenGL tangent-space RGB inputs from 0–1, computes the angle-corrected Reoriented Normal Mapping blend with direct Factor, applies Clamp Factor and Clamp Result, renormalizes and re-encodes the result to 0–1 RGB with alpha 1, and connects to Material Output's Normal (OpenGL) slot while being rejected from Base Color
+
+#### Scenario: Validate Mix port kinds by Data Type
+
+- **WHEN** the user changes Data Type or attempts to connect an input or output of a mismatched kind
+- **THEN** ports resolve to `color`, `gray`, or `normal` from the selected Data Type, matching connections and an unconnected optional Factor are accepted, mismatched input and output connections are rejected with the existing data-kind mismatch error, changing Data Type invalidates incompatible existing connections, and missing required `A` or `B` inputs are reported
+
+#### Scenario: Preview and export Mix through the registry
+
+- **WHEN** a graph connects a Mix node in Color or Normal mode into a matching Material Output slot and renders a preview, node preview, or export
+- **THEN** the Mix node is planned and evaluated through the existing node registry and shader hook without framework or schema changes, the Factor binding is recorded in step inputs (or `null` when unconnected), and generated shaders bind `A`, `B`, and `Factor` in definition order and default an unconnected Factor to `0.5`
+
+#### Scenario: Parse saved Mix nodes with new defaults
+
+- **WHEN** a saved schema-v1 project contains a `mix` node missing the new Mix parameters and carrying legacy extra `opacity` data
+- **THEN** parsing fills the defaults for Data Type (`color`), Blend Type (Mix), Clamp Factor (On), and Clamp Result (Off) while preserving schema v1 and legacy extra data does not break validation
 
 ### Requirement: Expose a material folder as a stack and individual map outputs
 When a Material Input node references a workspace material folder containing `metadata.json` and map images, the material editor SHALL expose the full map stack, a resolved material bundle output, and individual maps/channels as connectable outputs.

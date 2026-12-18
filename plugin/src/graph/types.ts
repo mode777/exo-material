@@ -20,6 +20,7 @@ export type PortDefinition = {
   id: string
   label: string
   kind: PortKind | 'any'
+  kindFromParam?: string
   optional?: boolean
   defaultRgba?: RgbaColor
   exportSuffix?: string

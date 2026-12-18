@@ -4,17 +4,21 @@ import { join } from 'node:path'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defaultParams, getNodeDefinition } from '../graph/catalog'
-import type { GraphNode } from '../graph/types'
+import type { GraphNode, ParamValues } from '../graph/types'
 import type { NodePreviewImage } from '../webgpu/nodePreviewRenderer'
 import { NODE_PREVIEW_HEIGHT, NODE_PREVIEW_SIZE, NODE_WIDTH } from './graphLayout'
 import { NodeCard } from './NodeCard'
 
 afterEach(() => cleanup())
 
-function makeNode(id: string, type: string): GraphNode {
+function makeNode(id: string, type: string, overrides: Partial<ParamValues> = {}): GraphNode {
   const definition = getNodeDefinition(type)
   if (!definition) throw new Error(`Unknown node type ${type}`)
-  return { id, type, x: 12, y: 24, params: defaultParams(definition) }
+  const params = defaultParams(definition)
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value !== undefined) params[key] = value
+  }
+  return { id, type, x: 12, y: 24, params }
 }
 
 function renderCard(
@@ -23,13 +27,14 @@ function renderCard(
   id = 'node-1',
   options: {
     collapsed?: boolean
+    params?: Partial<ParamValues>
     onSelect?: () => void
     onStartDrag?: Parameters<typeof NodeCard>[0]['onStartDrag']
     onDelete?: () => void
     onToggleCollapsed?: () => void
   } = {},
 ) {
-  const node = makeNode(id, type)
+  const node = makeNode(id, type, options.params)
   const definition = getNodeDefinition(type)
   if (!definition) throw new Error(`Unknown node type ${type}`)
   return render(
@@ -113,6 +118,23 @@ describe('NodeCard node previews', () => {
     const css = readFileSync(join(process.cwd(), 'src', 'styles.css'), 'utf8')
     const rule = /\.port-dot\.kind-material\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
     expect(rule).toContain('var(--exo-accent)')
+  })
+
+  it('renders Mix port dots using the kind resolved from the selected Data Type', () => {
+    const color = renderCard('mix', null, 'mix-color')
+    expect(color.container.querySelectorAll('.port-dot.kind-color')).toHaveLength(3)
+    expect(color.container.querySelectorAll('.port-dot.kind-gray')).toHaveLength(1)
+    expect(color.container.querySelector('.port-dot.kind-any')).toBeNull()
+    cleanup()
+
+    const gray = renderCard('mix', null, 'mix-gray', { params: { dataType: 'gray' } })
+    expect(gray.container.querySelectorAll('.port-dot.kind-gray')).toHaveLength(4)
+    expect(gray.container.querySelectorAll('.port-dot.kind-color')).toHaveLength(0)
+    cleanup()
+
+    const normal = renderCard('mix', null, 'mix-normal', { params: { dataType: 'normal' } })
+    expect(normal.container.querySelectorAll('.port-dot.kind-normal')).toHaveLength(3)
+    expect(normal.container.querySelectorAll('.port-dot.kind-color')).toHaveLength(0)
   })
 
   it('omits the inline texture preview for Compose Material', () => {

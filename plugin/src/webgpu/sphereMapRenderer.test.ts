@@ -68,6 +68,7 @@ function fakeSphereEnv(options: { maxTextureDimension2D?: number; pixelPattern?:
     submit: vi.fn(),
   }
   const pipeline = { getBindGroupLayout: vi.fn(() => ({})) }
+  const shaderModules: string[] = []
   const pass = {
     setPipeline: vi.fn(),
     setBindGroup: vi.fn(),
@@ -111,7 +112,10 @@ function fakeSphereEnv(options: { maxTextureDimension2D?: number; pixelPattern?:
       createdTextures.push(texture)
       return texture
     }),
-    createShaderModule: vi.fn(() => ({})),
+    createShaderModule: vi.fn((descriptor: { code: string }) => {
+      shaderModules.push(descriptor.code)
+      return {}
+    }),
     createRenderPipelineAsync: vi.fn(async () => pipeline),
     createBindGroup: vi.fn(() => ({})),
     createCommandEncoder: vi.fn(() => encoder),
@@ -129,6 +133,7 @@ function fakeSphereEnv(options: { maxTextureDimension2D?: number; pixelPattern?:
     createdTextures,
     createdBuffers,
     copyTextureToBuffer,
+    shaderModules,
   }
 }
 
@@ -247,6 +252,76 @@ describe('SphereMapRenderer WebGPU map generation', () => {
     const texturesAfterEdit = env.device.createTexture.mock.calls.length
     await renderer.renderSphereMaps(makeProject('2k'), null)
     expect(env.device.createTexture.mock.calls.length).toBeGreaterThan(texturesAfterEdit)
+    renderer.dispose()
+  })
+
+  it('compiles distinct Mix sphere pipelines when parameters or Factor connectivity change', async () => {
+    const env = fakeSphereEnv({ maxTextureDimension2D: 4096 })
+    const renderer = await SphereMapRenderer.create({ gpu: env.gpu })
+    const mixProject = (blendType: string, factorConnected: boolean): MaterialProject => ({
+      schemaVersion: 1,
+      nodes: [
+        { id: 'grad', type: 'gradient', x: 0, y: 0, params: { angle: 0, scale: 1 } },
+        {
+          id: 'ramp',
+          type: 'color-ramp',
+          x: 150,
+          y: 0,
+          params: { low: '#000000', high: '#ffffff', midpoint: 0.5 },
+        },
+        {
+          id: 'mix',
+          type: 'mix',
+          x: 300,
+          y: 0,
+          params: {
+            dataType: 'color',
+            blendType,
+            clampFactor: 'on',
+            clampResult: 'off',
+          },
+        },
+        { id: 'out', type: 'material-output', x: 450, y: 0, params: {} },
+      ],
+      connections: [
+        { id: 'c1', from: { nodeId: 'grad', portId: 'out' }, to: { nodeId: 'ramp', portId: 'in' } },
+        { id: 'c2', from: { nodeId: 'ramp', portId: 'out' }, to: { nodeId: 'mix', portId: 'a' } },
+        { id: 'c3', from: { nodeId: 'ramp', portId: 'out' }, to: { nodeId: 'mix', portId: 'b' } },
+        ...(factorConnected
+          ? [
+              {
+                id: 'c4',
+                from: { nodeId: 'grad', portId: 'out' },
+                to: { nodeId: 'mix', portId: 'factor' },
+              },
+            ]
+          : []),
+        { id: 'c5', from: { nodeId: 'mix', portId: 'out' }, to: { nodeId: 'out', portId: 'baseColor' } },
+      ],
+      exportSettings: { resolution: '1k', format: 'jpg', jpgQuality: 0.9 },
+    })
+
+    const first = await renderer.renderSphereMaps(mixProject('multiply', false), null)
+    expect(first.ok).toBe(true)
+    const pipelinesAfterFirst = env.device.createRenderPipelineAsync.mock.calls.length
+    const modulesAfterFirst = env.shaderModules.length
+    expect(env.shaderModules.some((code) => code.includes('mix(a, a * b, k)'))).toBe(true)
+
+    const changed = await renderer.renderSphereMaps(mixProject('screen', false), null)
+    expect(changed.ok).toBe(true)
+    expect(env.device.createRenderPipelineAsync).toHaveBeenCalledTimes(pipelinesAfterFirst + 1)
+    expect(env.shaderModules.length).toBe(modulesAfterFirst + 1)
+    expect(env.shaderModules.slice(modulesAfterFirst)).toEqual([
+      expect.stringContaining('let screened ='),
+    ])
+
+    const connected = await renderer.renderSphereMaps(mixProject('screen', true), null)
+    expect(connected.ok).toBe(true)
+    expect(env.device.createRenderPipelineAsync).toHaveBeenCalledTimes(pipelinesAfterFirst + 2)
+    expect(env.shaderModules.length).toBe(modulesAfterFirst + 2)
+    expect(env.shaderModules.slice(modulesAfterFirst + 1)).toEqual([
+      expect.stringContaining('let factor = textureSampleLevel(tex2, samp, uv, 0.0).r;'),
+    ])
     renderer.dispose()
   })
 

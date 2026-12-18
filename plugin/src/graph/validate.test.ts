@@ -209,9 +209,13 @@ describe('validateProject', () => {
     ).toMatch(/Cannot connect color output/)
   })
 
-  it('accepts normal connections for Blend Normal and rejects color or gray outputs into A/B', () => {
+  it('accepts normal Mix connections and rejects color or gray outputs into A/B', () => {
     const graph = project(
-      [node('mat', 'material'), node('blend', 'blend-normal'), node('out', 'material-output')],
+      [
+        node('mat', 'material'),
+        node('blend', 'mix', { dataType: 'normal' }),
+        node('out', 'material-output'),
+      ],
       [
         connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
         connect('c2', 'mat', 'normal', 'blend', 'a'),
@@ -223,7 +227,7 @@ describe('validateProject', () => {
     expect(validateProject(graph)).toEqual([])
     const sources = project([
       node('mat', 'material'),
-      node('blend', 'blend-normal'),
+      node('blend', 'mix', { dataType: 'normal' }),
       node('ramp', 'color-ramp'),
       node('noise', 'noise'),
     ])
@@ -245,7 +249,7 @@ describe('validateProject', () => {
     const invalid = project(
       [
         node('mat', 'material'),
-        node('blend', 'blend-normal'),
+        node('blend', 'mix', { dataType: 'normal' }),
         node('ramp', 'color-ramp'),
         node('noise', 'noise'),
         node('out', 'material-output'),
@@ -258,6 +262,133 @@ describe('validateProject', () => {
       ],
     )
     expect(codes(invalid).filter((code) => code === 'invalid-connection')).toHaveLength(2)
+  })
+
+  it('validates Mix Color, Float and Normal port kinds in both directions', () => {
+    const color = project(
+      [
+        node('mat', 'material'),
+        node('mix', 'mix', { dataType: 'color' }),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'mix', 'a'),
+        connect('c2', 'mat', 'diffuse', 'mix', 'b'),
+        connect('c3', 'mix', 'out', 'out', 'baseColor'),
+      ],
+    )
+    expect(validateProject(color)).toEqual([])
+
+    const gray = project(
+      [
+        node('mat', 'material'),
+        node('mix', 'mix', { dataType: 'gray' }),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'mat', 'roughness', 'mix', 'a'),
+        connect('c3', 'mat', 'metalness', 'mix', 'b'),
+        connect('c4', 'mix', 'out', 'out', 'roughness'),
+      ],
+    )
+    expect(validateProject(gray)).toEqual([])
+
+    const normal = project(
+      [
+        node('mat', 'material'),
+        node('mix', 'mix', { dataType: 'normal' }),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'out', 'baseColor'),
+        connect('c2', 'mat', 'normal', 'mix', 'a'),
+        connect('c3', 'mat', 'normal', 'mix', 'b'),
+        connect('c4', 'mix', 'out', 'out', 'normal'),
+      ],
+    )
+    expect(validateProject(normal)).toEqual([])
+
+    const mismatches = project([
+      node('mat', 'material'),
+      node('mix-color', 'mix', { dataType: 'color' }),
+      node('mix-gray', 'mix', { dataType: 'gray' }),
+      node('mix-normal', 'mix', { dataType: 'normal' }),
+      node('out', 'material-output'),
+    ])
+    const rejectionCases: Array<[string, string, string, string, RegExp]> = [
+      ['mat', 'roughness', 'mix-color', 'a', /Cannot connect gray output "Roughness" to color input "A"/],
+      ['mat', 'normal', 'mix-gray', 'b', /Cannot connect normal output "Normal" to gray input "B"/],
+      ['mat', 'diffuse', 'mix-normal', 'a', /Cannot connect color output "Diffuse" to normal input "A"/],
+      ['mix-color', 'out', 'out', 'normal', /Cannot connect color output "Output" to normal input "Normal/],
+      ['mix-gray', 'out', 'out', 'baseColor', /Cannot connect gray output "Output" to color input "Base Color/],
+      ['mix-normal', 'out', 'out', 'baseColor', /Cannot connect normal output "Output" to color input "Base Color/],
+    ]
+    for (const [fromNode, fromPort, toNode, toPort, pattern] of rejectionCases) {
+      const error = checkNewConnection(
+        mismatches,
+        { nodeId: fromNode, portId: fromPort },
+        { nodeId: toNode, portId: toPort },
+      )
+      expect(error).toMatch(pattern)
+    }
+  })
+
+  it('accepts an unconnected Mix Factor, reports missing A/B and invalidates connections after dataType changes', () => {
+    const missing = project(
+      [node('mat', 'material'), node('mix', 'mix'), node('out', 'material-output')],
+      [connect('c1', 'mat', 'diffuse', 'out', 'baseColor')],
+    )
+    const missingIssues = validateProject(missing).filter(
+      (issue) => issue.code === 'missing-required-input' && issue.nodeId === 'mix',
+    )
+    expect(missingIssues).toHaveLength(2)
+    expect(missingIssues.map((issue) => issue.message)).toEqual([
+      expect.stringContaining('Required input "A"'),
+      expect.stringContaining('Required input "B"'),
+    ])
+    expect(
+      validateProject(missing).some(
+        (issue) => issue.code === 'missing-required-input' && issue.message.includes('"Factor"'),
+      ),
+    ).toBe(false)
+
+    const color = project(
+      [
+        node('mat', 'material'),
+        node('mix', 'mix', { dataType: 'color' }),
+        node('out', 'material-output'),
+      ],
+      [
+        connect('c1', 'mat', 'diffuse', 'mix', 'a'),
+        connect('c2', 'mat', 'diffuse', 'mix', 'b'),
+        connect('c3', 'mix', 'out', 'out', 'baseColor'),
+      ],
+    )
+    expect(validateProject(color)).toEqual([])
+    const changed: MaterialProject = {
+      ...color,
+      nodes: color.nodes.map((item) =>
+        item.id === 'mix' ? { ...item, params: { ...item.params, dataType: 'normal' } } : item,
+      ),
+    }
+    const changedIssues = validateProject(changed)
+    expect(changedIssues.filter((issue) => issue.code === 'invalid-connection')).toHaveLength(3)
+  })
+
+  it('reports legacy blend-normal nodes as unknown without migration', () => {
+    const graph = project(
+      [
+        node('mat', 'material'),
+        node('out', 'material-output'),
+        { id: 'legacy-blend', type: 'blend-normal', x: 0, y: 0, params: { opacity: 0.5 } },
+      ],
+      [connect('c1', 'mat', 'diffuse', 'out', 'baseColor')],
+    )
+    const issue = validateProject(graph).find(
+      (candidate) => candidate.code === 'unknown-node-type' && candidate.nodeId === 'legacy-blend',
+    )
+    expect(issue?.message).toContain('blend-normal')
   })
 
   it('reports duplicate connections, duplicate ids and missing required inputs', () => {
@@ -426,7 +557,7 @@ describe('material port kind and material channels validation', () => {
       node('decompose', 'decompose-material'),
       node('blur', 'blur'),
       node('math', 'math'),
-      node('blend', 'blend-normal'),
+      node('blend', 'mix', { dataType: 'normal' }),
     ])
     const mismatches: Array<[string, string, string, string, RegExp]> = [
       ['compose', 'material', 'blur', 'in', /Cannot connect material output/],
